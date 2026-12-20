@@ -7,17 +7,19 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 - **渠道归属由调用方保管。** 登记时只需提供 `bait_id`、类型和诱饵值。调用方应随机生成 `bait_id`，避免在标识或诱饵值中写入供应商名称。
 - **只存命中，不存噪音。** 没对上任何诱饵的访问（扫描器爆破等）不落明细，只按天计数。
 - **不做判定。** HoneyHit 只如实记录命中事件；「即时访问 / 事后使用」等判定由调用方结合投放时间完成。
-- **单机自包含。** 一个二进制 + 一个本地 SQLite 文件，可部署在任意 VPS；同一调用方可接多台 HoneyHit。
+- **单机自包含。** Web 后台内嵌在可执行文件中，运行时使用本地 SQLite、启动配置和管理令牌文件。同一调用方可以接入多个实例。
 
 ## 1. 端口与对外诱饵面
 
+新安装时只启用管理端口。下表的 `http.listen` 和 `ssh.listen` 对应 `GET /settings` 中的服务配置，`admin.listen` 来自 `app.yaml`。
+
 | 监听 | 默认 | 用途 | 鉴权 |
 |---|---|---|---|
-| `baits.ssh.listen` | `:22` | SSH 诱饵 | 无（公网） |
-| `baits.http.listen` | `127.0.0.1:8080`（明文 HTTP，由前置 nginx 终结 HTTPS） | URL 诱饵、API key 诱饵 | 无（公网经 nginx） |
+| `ssh.listen` | `:22` | SSH 诱饵 | 无（公网） |
+| `http.listen` | `127.0.0.1:8080`（明文 HTTP，由前置 nginx 终结 HTTPS） | URL 诱饵、API key 诱饵 | 无（公网经 nginx） |
 | `admin.listen` | `127.0.0.1:8443`（明文 HTTP，示例配置监听 `0.0.0.0:8443`） | 管理接口（第 3 节） | IP 白名单 + Bearer token |
 
-真实 SSH 管理口须改到其他端口并仅放行运维 IP，由部署方在系统层处理，不属于 HoneyHit。
+SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如，真实 SSH 已占用 22 端口时，可将诱饵配置为 `:2222`。
 
 ### 1.1 SSH 诱饵
 
@@ -28,8 +30,8 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 
 ### 1.2 HTTP 诱饵
 
-- HTTPS 由前置 nginx 终结（证书、80→443 跳转均由 nginx 处理，参考 `deploy/nginx.conf.example`），HoneyHit 只监听明文 HTTP。
-- 客户端地址：直连对端在 `baits.http.real_ip_from` 内时取 `X-Real-IP` / `X-Real-Port`（这两个头不计入明细 `headers`），否则取 TCP 对端地址，伪造的这两个头原样留在明细里。
+- HTTPS 由前置 nginx 终结（证书、80→443 跳转均由 nginx 处理，参考[部署说明](deployment.md#对外部署)），HoneyHit 只监听明文 HTTP。
+- 客户端地址：直连对端在 `http.real_ip_from` 内时取 `X-Real-IP` / `X-Real-Port`（这两个头不计入明细 `headers`），否则取 TCP 对端地址，伪造的这两个头原样留在明细里。
 - 响应头 `Server: nginx`，任何路径都不暴露 HoneyHit 身份。
 - **API key 诱饵：** 路径 `/v1/*`（任意方法）。从以下位置取候选 key，任一与已登记的 `api_key` 完全相等即命中：
   - `Authorization: Bearer <key>`
@@ -62,10 +64,12 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 
 ## 3. 管理接口
 
-- 基址：`http://<admin_host>:<admin_port>/api/v1`（明文 HTTP；管理口只应经 Tailscale 等已加密的内网访问，不对公网开放）
-- 鉴权：`Authorization: Bearer <token>`（常量时间比较）；新库省略 `admin.allow` 时允许所有 IP，设置白名单后对名单外的来源直接断开连接（不返回 HTTP 响应）。
-- 请求/响应均为 `application/json; charset=utf-8`；时间一律 RFC 3339、UTC、毫秒精度（如 `2026-10-01T08:30:12.345Z`）。HoneyHit 所在机器必须开启 NTP，调用方会用这些时间与投放时间比较。
-- 错误统一格式：
+下文路径相对于 `http://<admin_host>:<admin_port>/api/v1`。管理端口使用明文 HTTP，仅在本机或加密内网开放。Web 后台使用同一端口的根路径 `/`。
+
+- 除 `GET /healthz` 外，所有管理 API 均需请求头 `Authorization: Bearer <token>`。令牌可从工作目录的 `admin.token` 读取。
+- 首次初始化时省略 `admin.allow` 允许所有 IP。后续使用 SQLite 中保存的白名单。名单外的新连接会被直接关闭。已建立的连接在白名单变更后也会重新检查来源。
+- 请求和响应使用 JSON。时间戳统一为 RFC 3339 格式的 UTC 时间，精确到毫秒，例如 `2026-10-01T08:30:12.345Z`。请保持服务器时钟同步，便于与调用方的请求时间核对。
+- 错误响应采用统一格式。
 
   ```json
   {"error":{"code":"bait_conflict","message":"bait_id already registered with different value"}}
@@ -73,16 +77,18 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 
   | HTTP | code | 含义 |
   |---|---|---|
-  | 400 | `invalid_request` | 字段缺失或格式不符第 2 节 |
+  | 400 | `invalid_request` | 请求体、参数或设置无效 |
   | 401 | `unauthorized` | token 错误 |
+  | 403 | `forbidden` | 已建立的连接不再符合当前白名单 |
   | 404 | `not_found` | 资源不存在 |
   | 409 | `bait_conflict` | 同 `bait_id` 内容不同，或同 `kind` 的值已被其他 `bait_id` 占用 |
+  | 409 | `listen_failed` | 绑定新地址失败，保留原设置 |
   | 413 | `too_many_items` | 单次登记超过 100 条 |
   | 500 | `internal` | 内部错误，可重试 |
 
 ### 3.1 `GET /info` —— 服务信息与诱饵面地址
 
-调用方据此拼装请求文本，不需要在自己那边另配诱饵域名/IP。
+调用方通过 `surfaces` 获取运行中的服务地址。已停止和启动失败的服务均返回空地址列表。要区分这两种情况，请查看 [`GET /settings`](#37-后台设置)。
 
 响应 200：
 
@@ -107,9 +113,9 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 ```
 
 - `instance_id` 随 SQLite 数据库持久化。迁移时沿用原库可保留实例标识。启用新库时，调用方应使用新实例对应的游标。
-- `surfaces.ssh.hosts` 按配置顺序列出 `baits.ssh.advertised_hosts`，共用 `surfaces.ssh.port` 指定的监听端口。
+- `surfaces.ssh.hosts` 按配置顺序列出 `ssh.advertised_hosts`，共用 `surfaces.ssh.port` 指定的监听端口。
 - `surfaces.ssh.host` 保留给旧客户端，取列表第一项。SSH 关闭时，`hosts` 为 `[]`，`host` 为空串，`port` 为 `0`。
-- `surfaces.http.base_urls` 按 `baits.http.advertised_hosts` 顺序返回 HTTPS 地址，HTTP 关闭时为 `[]`。
+- `surfaces.http.base_urls` 按 `http.advertised_hosts` 顺序返回 HTTPS 地址，HTTP 关闭时为 `[]`。
 
 ### 3.2 `POST /baits` —— 登记诱饵（批量、幂等）
 
@@ -119,7 +125,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 {
   "baits": [
     {"bait_id": "b_01J9Z8K3QW7M5X2N4P6R8T0V1A", "kind": "ssh_password", "value": "Nginx@2026xk7"},
-    {"bait_id": "b_01J9Z8K3QW7M5X2N4P6R8T0V1B", "kind": "api_key",      "value": "sk-3f9c…（48 位 hex）"},
+    {"bait_id": "b_01J9Z8K3QW7M5X2N4P6R8T0V1B", "kind": "api_key",      "value": "example_only_key_00000000"},
     {"bait_id": "b_01J9Z8K3QW7M5X2N4P6R8T0V1C", "kind": "url_token",    "value": "q7Hn2xV9cK4mP1sT8wZ3bA"}
   ]
 }
@@ -153,7 +159,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 
 响应中不回显 `value`。不存在时返回 404 `not_found`。
 
-v1 不提供删除或停用：诱饵可能在数月后才被使用，应长期有效。
+v1 不提供单个 `bait_id` 的删除或停用接口。停止 HTTP 或 SSH 服务会关闭相应监听端口，已登记的诱饵及历史命中仍保留在数据库中。
 
 ### 3.4 `GET /hits?after=<hit_id>&limit=<n>` —— 增量拉取命中
 
@@ -223,7 +229,14 @@ v1 不提供删除或停用：诱饵可能在数月后才被使用，应长期�
 
 ### 3.6 `GET /baits` —— 诱饵列表
 
-支持 `q`（区分大小写的 `bait_id` 片段）、`kind`、`limit`（默认 25，范围 1 到 1000）和 `offset`（默认 0，非负整数）。按 `created_at` 降序、`bait_id` 升序返回。每项与单条诱饵查询相同，不返回 `value`。
+例如，`GET /baits?q=demo_&kind=url_token&limit=25&offset=0` 查询编号包含 `demo_` 的 URL 诱饵。返回记录按 `created_at` 降序排列，登记时间相同时按 `bait_id` 升序排列。每项与单条诱饵查询相同，不返回 `value`。
+
+| 参数 | 可选值及默认行为 |
+| --- | --- |
+| `q` | 区分大小写的编号片段，最多 64 个 `[A-Za-z0-9_-]` 字符，省略时匹配所有编号 |
+| `kind` | `ssh_password`、`api_key` 或 `url_token`，省略时返回全部类型 |
+| `limit` | 每页 1 到 1000 条，默认 25 |
+| `offset` | 跳过的记录数，非负整数，默认 0。当 `has_more` 为真时，加上本页记录数查询下一页 |
 
 ```json
 {
@@ -236,7 +249,7 @@ v1 不提供删除或停用：诱饵可能在数月后才被使用，应长期�
 
 ### 3.7 后台设置
 
-以下接口均需管理令牌。修改接口使用完整 JSON 对象，最大 64 KiB。
+以下接口均需管理令牌。每个 `PUT` 请求替换对应设置，使用完整 JSON 对象，最大 64 KiB。未知字段会导致请求失败。
 
 | 接口 | 说明 |
 | --- | --- |
@@ -246,22 +259,47 @@ v1 不提供删除或停用：诱饵可能在数月后才被使用，应长期�
 | `PUT /settings/allow` | 请求和响应均形如 `{"allow":["127.0.0.1","::1"]}`，需保留当前连接来源 |
 | `PUT /settings/token` | 请求为 `{"token":"<新管理令牌>"}`，成功返回 `{"ok":true}`，旧令牌立即失效 |
 
-例如，向 `PUT /settings/services/http` 提交以下配置即可启用本机 HTTP 服务。
+例如，`GET /settings` 在 HTTP 正常运行、SSH 已停止时可返回以下内容。
 
 ```json
 {
-  "enabled": true,
+  "allow": ["127.0.0.1", "::1"],
+  "http": {
+    "enabled": true,
+    "listen": "127.0.0.1:8080",
+    "advertised_hosts": ["api.example.com", "cdn.example.com"],
+    "real_ip_from": ["127.0.0.1/32", "::1/128"],
+    "running": true
+  },
+  "ssh": {
+    "enabled": false,
+    "listen": ":2222",
+    "advertised_hosts": ["ssh.example.com"],
+    "running": false
+  }
+}
+```
+
+`enabled` 是保存的启停设置，`running` 表示当前是否在监听。若 `enabled` 为 `true` 但 `running` 为 `false`，请查看 `error`，修正配置后重新提交。主动停止服务时 `enabled` 和 `running` 均为 `false`。
+
+向 `PUT /settings/services/http` 提交以下内容可在保留上例地址和可信代理的同时停止 HTTP 服务。
+
+```json
+{
+  "enabled": false,
   "listen": "127.0.0.1:8080",
-  "advertised_hosts": ["localhost"],
+  "advertised_hosts": ["api.example.com", "cdn.example.com"],
   "real_ip_from": ["127.0.0.1/32", "::1/128"]
 }
 ```
 
-设 `enabled` 为 `false` 可停止服务。只提交配置字段，不提交 `running` 或 `error`。监听冲突返回 `409 listen_failed` 并保留原配置。`GET /info` 只公布运行中的服务。
+- 只提交配置字段。响应中的 `running` 和 `error` 是只读字段。省略 `enabled` 等同于 `false`，省略或清空 `real_ip_from` 将不再信任代理。
+- 启动时将 `enabled` 设为 `true`，并提供至少一个公布地址。监听冲突返回 `409 listen_failed`，原设置和运行中的监听器保持不变。
+- 更新白名单时，`allow` 至少要有一项，且须包含当前连接来源。管理令牌至少需要 32 个可打印 ASCII 字符，不含空格。
 
 ## 4. HoneyHit 配置项
 
-HoneyHit 从当前工作目录的 `app.yaml` 读取 `admin.listen` 和 `database.path`。在管理地址根路径登录 Web 后台配置服务、访问白名单及管理令牌。详见[配置和旧版本迁移说明](config.md)。
+程序从工作目录的 `app.yaml` 读取 `admin.listen` 和 `database.path`，首次初始化后台设置时还会读取可选的 `admin.allow`。服务配置和白名单持久化在 SQLite，令牌单独保存在 `admin.token`。详见[配置保存位置](config.md#配置保存在哪里)和[迁移说明](config.md#检查与迁移)。
 
 ## 5. MixAPI 仁王盾接入案例
 

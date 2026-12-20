@@ -1,8 +1,9 @@
-# nginx in front of honeyhit's HTTP bait. honeyhit listens on plain HTTP
-# (baits.http.listen, default 127.0.0.1:8080); nginx terminates HTTPS.
+# Point proxy_pass at the HTTP bait configured in the HoneyHit console.
+# Add each public name to server_name and advertised_hosts. Ensure the
+# certificate covers every name. Keep the admin port separate.
 #
-# Required: X-Real-IP / X-Real-Port, otherwise every hit is recorded as
-# coming from 127.0.0.1. The nginx host must be listed in baits.http.real_ip_from.
+# List this nginx server in the HTTP bait's real_ip_from. Set X-Real-IP
+# to the client IP. Clear X-Real-Port if the original port is unknown.
 # Do not add X-Forwarded-For: the client's own value is passed through as-is
 # and recorded as evidence.
 

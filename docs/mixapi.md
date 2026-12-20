@@ -38,7 +38,9 @@ sequenceDiagram
 
 ## 1. 配置服务并确认入口
 
-在仁王盾的「诱饵服务」中填写 HoneyHit 管理地址和管理令牌，启用服务并测试连接。管理地址只在本机或加密内网开放。MixAPI 会自动追加 `/api/v1`，以下路径均省略此前缀。
+1. 在 HoneyHit 的[管理后台](config.md#诱饵服务)中配置 HTTP 或 SSH 的公布地址，点击“保存并启动”。首次安装时两种服务都处于停止状态。
+2. 在“访问控制”中确认来源白名单允许 MixAPI 所在主机连接。仅在本机或加密内网开放管理端口。
+3. 在仁王盾的“诱饵服务”中填写 HoneyHit 管理地址和工作目录 `admin.token` 的内容，启用并测试连接。同机示例为 `http://127.0.0.1:8443`。公网诱饵域名只用于投放。MixAPI 会自动追加 `/api/v1`，以下路径均省略此前缀。
 
 「测试连接」通过 `GET /info` 读取 `instance_id` 和 `surfaces`。测试成功表示管理接口可用，仍需确认要用的诱饵入口已配置。每次投放时，MixAPI 从已启用且配置完整的服务中随机选择一台，再次读取该实例的入口。
 
@@ -49,7 +51,9 @@ sequenceDiagram
 | 两者都有 | 三种诱饵各一份，每份都有独立的 `bait_id` |
 | 两者都没有 | 停止本轮投放，不向上游发送检测请求 |
 
-配置多个 SSH 地址时，HoneyHit 将 `ssh.hosts` 的第一项作为 `ssh.host` 返回给使用单地址字段的客户端。
+配置多个 SSH 地址时，HoneyHit 将 `ssh.hosts` 的第一项作为 `ssh.host` 返回给使用单地址字段的客户端。增加 HTTP 域名时，先确认[域名和反向代理](deployment.md#为-http-诱饵增加域名)已经生效，再将地址加入 HoneyHit。下一次读取 `/info` 时即可看到新地址。
+
+升级后，管理地址和令牌不变时，MixAPI 可继续使用原连接设置。核对 `instance_id` 确认沿用了原库。如果在 HoneyHit 中更换令牌，请在仁王盾中同步更新并重新测试连接。
 
 ## 2. 先登记、记账，再请求上游
 
@@ -70,7 +74,7 @@ HoneyHit 将访问中出现的值与已登记的同类诱饵精确匹配。SSH �
 
 ## 4. MixAPI 增量同步
 
-MixAPI 的 Leader 每 5 分钟遍历已启用的诱饵服务。HoneyHit 无需回调 MixAPI，MixAPI 也无需逐个查询 `GET /baits/{bait_id}`。单个诱饵的查询接口可用于对账。
+MixAPI 的 Leader 每 5 分钟遍历已启用的诱饵服务。HoneyHit 无需回调 MixAPI，MixAPI 也无需逐个查询 `GET /baits/{bait_id}`。人工对账时，可以在 HoneyHit 的“诱饵列表”按 `bait_id` 查询命中次数和最近命中时间。页面使用浏览器本地时区，API 返回 UTC 时间。
 
 1. 调用 `GET /info`。如果 `instance_id` 发生变化，将这台服务的游标重置为 0。
 2. 调用 `GET /hits?after=0&limit=500` 拉取第一页。后续用 `next_after` 继续读取更大的 `hit_id`。当 `has_more` 为真时继续翻页，每台服务每轮最多 10 页，积压部分留到下一轮。

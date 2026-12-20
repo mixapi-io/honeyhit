@@ -2,18 +2,19 @@
 
 ## 启动
 
-解压发布包，进入 `honeyhit` 所在目录。首次运行只需两条命令。
+已有实例请先看[备份与升级](config.md#检查与迁移)。首次从 `config.yml` 升级时，提前复制 `app.yaml` 会跳过旧配置导入。
+
+新安装时解压发布包，进入 `honeyhit` 所在目录。**示例监听 `0.0.0.0:8443`，首次初始化时省略 `admin.allow` 允许所有 IP。** 以下命令创建仅限本机访问的配置，适用于空的运行目录。
 
 ```bash
-cp -i app.example.yaml app.yaml
-./honeyhit
+umask 077
+(set -C && sed 's/0\.0\.0\.0:8443/127.0.0.1:8443/' app.example.yaml > app.yaml) &&
+  ./honeyhit
 ```
 
-已有 `config.yml` 的用户先按[迁移说明](config.md#检查与迁移)升级。按 `Ctrl+C` 停止服务。
-
-新安装默认只启动管理后台。程序会在当前目录创建数据库 `honeyhit.db` 和管理令牌文件 `admin.token`，重启后继续使用。
-
-打开 [http://127.0.0.1:8443/](http://127.0.0.1:8443/)，使用 `admin.token` 的内容登录。进入“诱饵服务”配置 HTTP 或 SSH，点击“保存并启动”。在“诱饵列表”可以搜索已登记的 `bait_id`。
+1. 在同一台机器上打开 [http://127.0.0.1:8443/](http://127.0.0.1:8443/)。首次启动会创建 `honeyhit.db` 和 `admin.token`，用令牌文件的内容登录。
+2. 在“诱饵服务”中填写监听地址、端口和公布地址，点击“保存并启动”。新安装时两种诱饵均处于停止状态。
+3. 在“诱饵列表”中搜索调用方登记的 `bait_id`。按 `Ctrl+C` 可停止前台进程，重新运行 `./honeyhit` 后会恢复已启用的服务。
 
 <details>
 <summary>从源码编译</summary>
@@ -28,17 +29,19 @@ go build -o ./honeyhit ./cmd/honeyhit
 
 ## VS Code 调试
 
-用 VS Code 打开仓库根目录，安装 Go 扩展和 Delve，按 **F5** 启动 `HoneyHit (bin)`。首次启动会创建 `bin/`，在没有 `bin/app.yaml` 或旧版 `bin/config.yml` 时复制示例配置。后续启动保留已有配置。
+用 VS Code 打开仓库根目录，安装 Go 扩展和 Delve，按 **F5** 启动 `HoneyHit (bin)`。首次启动会创建 `bin/`，当 `bin/app.yaml` 和 `bin/config.yml` 都不存在时复制示例配置。后续启动保留已有配置。
 
 调试进程的工作目录是 `bin/`。默认数据库为 `bin/honeyhit.db`，登录令牌位于 `bin/admin.token`，与根目录的运行数据独立。示例监听 `0.0.0.0:8443`，新库未配置 `admin.allow` 时允许所有 IP 访问，管理接口仍需令牌。若端口已占用，请调整 `bin/app.yaml` 中的 `admin.listen`。
 
 ## 检查服务
 
-在另一个终端执行以下命令，返回 `{"ok":true}` 即表示服务正常。
+在另一个终端执行以下命令。健康检查无需令牌，但受管理白名单限制。
 
 ```bash
 curl -fsS http://127.0.0.1:8443/api/v1/healthz
 ```
+
+返回 `{"ok":true}` 表示数据库可写，且没有已报告的监听故障。主动停止所有诱饵后，健康检查仍可成功。要确认客户端可用的地址，请查看后台运行状态和 [`GET /api/v1/info`](api.md#31-get-info--服务信息与诱饵面地址) 的 `surfaces`。
 
 接入同机的 [MixAPI 仁王盾](mixapi.md) 时，管理地址填 `http://127.0.0.1:8443`，管理令牌填 `admin.token` 文件里的内容。
 
@@ -53,10 +56,13 @@ auth="Authorization: Bearer $(cat admin.token)"
 curl -fsS "$api/baits" -H "$auth" -H 'Content-Type: application/json' \
   -d '{"baits":[{"bait_id":"demo_01","kind":"url_token","value":"local_demo_link_01"}]}'
 curl -sS -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:8080/share/local_demo_link_01
-curl -fsS "$api/hits?after=0" -H "$auth"
+curl -fsS "$api/baits/demo_01" -H "$auth"
+unset auth
 ```
 
-链接返回 `HTTP 404` 是正常现象。最后一条命令的 `hits` 中应有 `demo_01` 的记录。
+链接返回 `HTTP 404` 是正常现象。直接访问本机端口时，如果保留了默认的可信代理列表，日志可能提示缺少 `X-Real-IP`。此时服务会使用连接的来源地址。
+
+查询结果中的 `hit_count` 应至少为 1，`last_hit_at` 应有值。也可以在“诱饵列表”中搜索 `demo_01`。
 
 </details>
 
@@ -68,4 +74,13 @@ curl -fsS "$api/hits?after=0" -H "$auth"
 - **SSH 诱饵** 填写公布地址，将监听地址和端口设为未被真实 SSH 服务占用的端口，例如 `:2222`。
 - **管理接口** 保持本机访问。跨机器接入时使用[加密内网和来源白名单](config.md#跨机器管理)，不要把管理端口开放到公网。
 
-使用固定的运行目录。数据库可能包含诱饵值、请求详情和 SSH 主机私钥，请限制配置、令牌、数据库和备份的访问权限。升级前先停服并备份，参见[迁移说明](config.md#检查与迁移)。
+### 为 HTTP 诱饵增加域名
+
+例如，已有 `api.example.com`，希望同时使用 `cdn.example.com`。两个域名可以共用一个 HTTP 监听端口。HoneyHit 只向调用方公布地址，DNS、证书和 Nginx 需单独配置。
+
+1. 将新域名指向相同的入口。确认客户端访问的 HTTPS 证书覆盖新域名。若使用 CDN，也要检查回源域名和源站证书。
+2. 在 Nginx 的相关虚拟主机中将 `server_name` 更新为 `server_name api.example.com cdn.example.com;`。保留原有的 `Host` 转发规则，两个域名都代理到 HTTP 诱饵端口。同机示例使用 `127.0.0.1:8080`，管理端口 `8443` 只供后台和管理 API 使用。
+3. 执行 `nginx -t`，成功后重载 Nginx。分别检查两个域名的 HTTPS 连接。访问根路径通常会返回 HoneyHit 的 404 页面。
+4. 在“诱饵服务 → HTTP 诱饵 → 公布地址”中保留原域名，另起一行填写新域名，点击“保存配置”。确认 `GET /api/v1/info` 的 `surfaces.http.base_urls` 包含两个 HTTPS 地址。
+
+如果 Nginx 前还有 CDN，先在 Nginx 中配置可信的上游来源，再向 HoneyHit 转发客户端 IP。HoneyHit 的 `real_ip_from` 填写与它直接建立连接的代理地址。无法确定客户端源端口时，可在 Nginx 中使用 `proxy_set_header X-Real-Port "";` 清除该头。收到有效的 `X-Real-IP` 后，HoneyHit 会将缺失的端口记为 `0`。
