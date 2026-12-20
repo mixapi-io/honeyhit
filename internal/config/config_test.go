@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func writeConfig(t *testing.T, data string) {
@@ -283,5 +285,17 @@ func TestAdminAllowDefaults(t *testing.T) {
 				t.Fatalf("got %v, want %v", cfg.Admin.Allow, tc.want)
 			}
 		})
+	}
+}
+
+func TestAppConsoleCredentials(t *testing.T) {
+	for _, input := range []string{"password: example", "username: admin, password: '  '", "username: admin, password_hash: unsupported", "username: owner, password: " + strings.Repeat("x", 73)} {
+		if _, err := decodeApp([]byte("admin: {" + input + "}")); err == nil {
+			t.Fatal("unexpected success")
+		}
+	}
+	c, err := decodeApp([]byte("admin: {username: owner, password: '012345'}"))
+	if err != nil || c.WebUsername != "owner" || bcrypt.CompareHashAndPassword(c.WebPasswordHash, []byte("012345")) != nil {
+		t.Fatal("password config", err)
 	}
 }

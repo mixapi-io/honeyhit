@@ -54,6 +54,7 @@ type Handler struct {
 }
 
 type match struct {
+	namespace string
 	baitID    string
 	kind      string
 	matchedIn string
@@ -117,8 +118,8 @@ func (h *Handler) matchAPIKey(ctx context.Context, r *http.Request) []match {
 		if !model.ValidValue(model.KindAPIKey, c.value) {
 			continue
 		}
-		if id, ok := h.lookup(ctx, model.KindAPIKey, c.value); ok {
-			out = append(out, match{id, model.KindAPIKey, c.where})
+		if id, owner, ok := h.lookup(ctx, model.KindAPIKey, c.value); ok {
+			out = append(out, match{owner, id, model.KindAPIKey, c.where})
 		}
 	}
 	return out
@@ -131,41 +132,55 @@ func (h *Handler) matchURLToken(ctx context.Context, r *http.Request) []match {
 		if !model.ValidValue(model.KindURLToken, seg) {
 			continue
 		}
-		id, ok := h.lookup(ctx, model.KindURLToken, seg)
+		id, owner, ok := h.lookup(ctx, model.KindURLToken, seg)
 		if ok && !seen[id] {
 			seen[id] = true
-			out = append(out, match{id, model.KindURLToken, "path"})
+			out = append(out, match{owner, id, model.KindURLToken, "path"})
 		}
 	}
 	return out
 }
 
-func (h *Handler) lookup(ctx context.Context, kind, value string) (string, bool) {
-	id, ok, err := h.Store.LookupBait(ctx, kind, value)
+func (h *Handler) lookup(ctx context.Context, kind, value string) (string, string, bool) {
+	id, owner, ok, err := h.Store.LookupBaitOwner(ctx, kind, value)
 	if err != nil {
 		h.Logger.Error("http: bait lookup failed", "err", err)
-		return "", false
+		return "", "", false
 	}
-	return id, ok
+	return id, owner, ok
 }
 
 func (h *Handler) record(r *http.Request, observed time.Time, matches []match) {
-	size, sum, preview := readBody(r)
 	ip, port, proxied := h.client(r)
 
 	// Every location that carried a bait in this request is scrubbed from all
 	// of its records, so one bait's value never shows up in another's hit.
+	mixed := false
 	scrub := make(map[string]bool, len(matches))
 	for _, m := range matches {
+		mixed = mixed || m.namespace != matches[0].namespace
 		scrub[m.matchedIn] = true
 	}
 
+	// A shared path or body could expose another business's token. For a
+	// mixed request keep only the location of each match, never the payload.
+	var common model.HTTPDetail
+	if !mixed {
+		size, sum, preview := readBody(r)
+		common = model.HTTPDetail{
+			Host: r.Host, Method: r.Method, Path: r.URL.Path, Query: query(r.URL.RawQuery, scrub["query_key"]),
+			UserAgent: r.UserAgent(), Headers: headers(r.Header, scrub, proxied),
+			BodySize: size, BodySHA256: sum, BodyPreview: preview,
+		}
+	}
 	recordedBait := make(map[string]bool, len(matches))
 	for _, m := range matches {
 		if recordedBait[m.baitID] {
 			continue // one hit per bait; matched_in is its first location
 		}
 		recordedBait[m.baitID] = true
+		detail := common
+		detail.MatchedIn = m.matchedIn
 		hit := &model.Hit{
 			BaitID:     m.baitID,
 			Kind:       m.kind,
@@ -173,18 +188,7 @@ func (h *Handler) record(r *http.Request, observed time.Time, matches []match) {
 			ObservedAt: model.Time(observed),
 			SourceIP:   ip,
 			SourcePort: port,
-			HTTP: &model.HTTPDetail{
-				Host:        r.Host,
-				Method:      r.Method,
-				Path:        r.URL.Path,
-				Query:       query(r.URL.RawQuery, scrub["query_key"]),
-				MatchedIn:   m.matchedIn,
-				UserAgent:   r.UserAgent(),
-				Headers:     headers(r.Header, scrub, proxied),
-				BodySize:    size,
-				BodySHA256:  sum,
-				BodyPreview: preview,
-			},
+			HTTP:       &detail,
 		}
 		// Recording must not be cut short by the client hanging up.
 		recorded, err := h.Store.RecordHit(context.WithoutCancel(r.Context()), hit)

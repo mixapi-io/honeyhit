@@ -44,7 +44,7 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
   {"error":{"message":"Incorrect API key provided.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}
   ```
 - **URL 诱饵：** 对请求路径按 `/` 切段，任一段与已登记的 `url_token` 完全相等即命中（例如 `https://<host>/<token>/config.yml`、`https://<host>/share/<token>`，路径其余部分由调用方自由拼装）。不论是否命中都返回 nginx 风格 404 页面。
-- 同一请求同时满足两类时各记一条。
+- 同一请求同时满足两类时各记一条。若一次 HTTP 请求同时命中多个业务，各自的 HTTP 明细只保留匹配位置 `matched_in`，不保存共享路径、请求头、查询参数和正文等内容。
 
 ### 1.3 去抖与上限
 
@@ -64,9 +64,9 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
 
 ## 3. 管理接口
 
-下文路径相对于 `http://<admin_host>:<admin_port>/api/v1`。管理端口使用明文 HTTP，仅在本机或加密内网开放。Web 后台使用同一端口的根路径 `/`。
+下文路径相对于 `http://<admin_host>:<admin_port>/api/v1`。管理端口使用明文 HTTP，仅在本机或加密内网开放。Web 后台在同一端口的根路径 `/` 使用账号密码登录。浏览器会话仅限 `/console/`，不能用于下列客户端接口。
 
-- 除 `GET /healthz` 外，所有管理 API 均需请求头 `Authorization: Bearer <token>`。令牌可从工作目录的 `admin.token` 读取。
+- 除 `GET /healthz` 外，所有管理 API 均需请求头 `Authorization: Bearer <token>`。管理员使用工作目录中的 `admin.token`，业务客户端使用后台生成的业务令牌。
 - 首次初始化时省略 `admin.allow` 允许所有 IP。后续使用 SQLite 中保存的白名单。名单外的新连接会被直接关闭。已建立的连接在白名单变更后也会重新检查来源。
 - 请求和响应使用 JSON。时间戳统一为 RFC 3339 格式的 UTC 时间，精确到毫秒，例如 `2026-10-01T08:30:12.345Z`。请保持服务器时钟同步，便于与调用方的请求时间核对。
 - 错误响应采用统一格式。
@@ -86,6 +86,21 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
   | 413 | `too_many_items` | 单次登记超过 100 条 |
   | 500 | `internal` | 内部错误，可重试 |
 
+### 3.0 业务隔离
+
+每个业务有固定标识 `namespace`、可修改的显示名称和一枚独立令牌。标识匹配 `^[a-z][a-z0-9_-]{0,47}$`。首次启动或旧库升级时自动创建 `renwang`。旧数据和原管理令牌不带参数的请求均归属该业务，原实例 ID、诱饵编号、命中编号和游标可继续使用。
+
+| 仅管理员可用的接口 | 行为 |
+|---|---|
+| `GET /namespaces` | 返回 `namespaces` 数组，包含 namespace、label、token_set、token_copyable、baits_total、hits_total |
+| `PUT /namespaces/{id}` | 传入 `{"label":"商户诱饵"}`，新建或更新显示名称，不改变令牌 |
+| `POST /namespaces/{id}/token` | 生成或更换业务令牌，返回一次 `token`，旧业务令牌立即失效 |
+| `DELETE /namespaces/{id}/token` | 撤销业务令牌，保留登记和历史命中 |
+
+管理员可通过查询参数 `?namespace=merchant` 在下列数据接口选择已有业务。业务令牌只能操作绑定的业务，尝试切换返回 403，不能调用设置或业务管理接口。新业务令牌保存鉴权摘要和密文。`token_copyable` 表示已有加密副本，旧版仅存摘要的令牌仍可鉴权。登录后台点击「复制令牌」时，浏览器通过受会话保护的 `POST /console/api/v1/namespaces/{id}/token/copy` 获取当前令牌，管理和业务 Bearer 令牌均不能调用复制接口。撤销访问不影响监听器和历史诱饵。不要在 URL、日志、前端配置中放置令牌。
+
+`/info`、批量登记、列表及命中响应增加顶层 `namespace`。`/info` 另有 `business_token` 布尔字段。诱饵与命中计数按业务返回，未匹配和抑制计数仅管理员可见，口径为整个实例。业务间共享全局唯一约束，跨业务重复登记即使值相同也返回 409，查其他业务编号返回 404。命中在分页前按业务过滤，编号允许有间隔。调用方为每个实例和业务独立保存游标。
+
 ### 3.1 `GET /info` —— 服务信息与诱饵面地址
 
 调用方通过 `surfaces` 获取运行中的服务地址。已停止和启动失败的服务均返回空地址列表。要区分这两种情况，请查看 [`GET /settings`](#37-后台设置)。
@@ -95,6 +110,8 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
 ```json
 {
   "service": "honeyhit",
+  "namespace": "renwang",
+  "business_token": false,
   "version": "1.0.0",
   "instance_id": "c7f3e1d2",
   "now": "2026-10-01T08:30:12.345Z",
@@ -299,7 +316,7 @@ v1 不提供单个 `bait_id` 的删除或停用接口。停止 HTTP 或 SSH 服�
 
 ## 4. HoneyHit 配置项
 
-程序从工作目录的 `app.yaml` 读取 `admin.listen` 和 `database.path`，首次初始化后台设置时还会读取可选的 `admin.allow`。服务配置和白名单持久化在 SQLite，令牌单独保存在 `admin.token`。详见[配置保存位置](config.md#配置保存在哪里)和[迁移说明](config.md#检查与迁移)。
+程序从工作目录的 `app.yaml` 读取后台账号密码配置、`admin.listen` 和 `database.path`，首次初始化后台设置时还会读取可选的 `admin.allow`。服务配置和白名单持久化在 SQLite，令牌单独保存在 `admin.token`。详见[配置保存位置](config.md#配置保存在哪里)和[迁移说明](config.md#检查与迁移)。
 
 ## 5. MixAPI 仁王盾接入案例
 

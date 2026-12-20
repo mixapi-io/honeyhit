@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HoneyHit 管理后台</title>
   <link rel="stylesheet" href="/app.css">
-  <script src="/app.js" defer></script>
+  <script src="/console/app.js" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -30,24 +30,13 @@
     <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></symbol>
     <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
   </svg>
-  <main id="login">
-    <form id="signin" class="panel">
-      <div class="brand"><svg><use href="#mark"/></svg>HoneyHit</div>
-      <h1>登录管理后台</h1>
-      <p>使用服务运行目录中 <code>admin.token</code> 的内容登录。</p>
-      <label>管理令牌
-        <span class="field"><svg><use href="#key"/></svg><input id="secret" type="password" placeholder="输入管理令牌" autocomplete="current-password" required autofocus></span>
-      </label>
-      <p class="error" role="alert"></p>
-      <button class="primary">登录</button>
-    </form>
-  </main>
-  <div id="app" hidden>
+  <div id="app">
     <header>
       <div class="wrap bar">
         <div class="brand"><svg><use href="#mark"/></svg>HoneyHit</div>
         <nav>
           <button data-page="services"><svg><use href="#server"/></svg>诱饵服务</button>
+          <button data-page="business"><svg><use href="#key"/></svg>业务管理</button>
           <button data-page="registry"><svg><use href="#box"/></svg>诱饵列表</button>
           <button data-page="security"><svg><use href="#shield"/></svg>访问控制</button>
         </nav>
@@ -69,10 +58,31 @@
         </div>
         <div id="cards" class="grid"></div>
       </section>
+      <section id="business" hidden>
+        <form id="namespace-form" class="panel card">
+          <h2>新增业务</h2>
+          <div class="address">
+            <label>业务标识<input id="ns-id" required maxlength="48" pattern="[a-z][a-z0-9_\-]{0,47}" placeholder="merchant" spellcheck="false"></label>
+            <label>业务名称<input id="ns-label" required maxlength="64" placeholder="商户诱饵"></label>
+          </div>
+          <p>标识以小写字母开头，可包含小写字母、数字、下划线和短横线，保存后不可更改。</p>
+          <div class="actions"><button type="button" id="ns-cancel" hidden>取消</button><button class="primary">保存业务</button></div>
+        </form>
+        <div class="panel card" id="issued" hidden>
+          <label><span id="issued-name"></span> 的业务令牌<input readonly id="issued-token" autocomplete="off" spellcheck="false"></label>
+          <div class="actions">
+            <button id="copy-issued" class="primary">复制令牌</button>
+            <button id="dismiss">隐藏令牌</button>
+          </div>
+        </div>
+        <div class="grid" id="ns-cards"></div>
+        <p>复制不会更换令牌。更换或撤销会使旧令牌立即失效。</p>
+      </section>
       <section id="registry" hidden>
         <div class="panel">
           <form id="filters">
             <span class="field"><svg><use href="#search"/></svg><input type="search" id="query" placeholder="搜索 bait_id" aria-label="搜索 bait_id" maxlength="64"></span>
+            <select id="namespace" aria-label="所属业务"></select>
             <select id="kind" aria-label="诱饵类型">
               <option value="">全部类型</option><option value="api_key">API Key</option><option value="url_token">URL 令牌</option><option value="ssh_password">SSH 密码</option>
             </select>
@@ -80,7 +90,7 @@
           </form>
           <div class="scroll">
             <table>
-              <thead><tr><th>诱饵编号 <code>bait_id</code></th><th>类型</th><th>登记时间</th><th>命中次数</th><th>最近命中</th></tr></thead>
+              <thead><tr><th>诱饵编号 <code>bait_id</code></th><th>业务</th><th>类型</th><th>登记时间</th><th>命中次数</th><th>最近命中</th></tr></thead>
               <tbody id="rows"></tbody>
             </table>
           </div>
@@ -97,10 +107,10 @@
           <div class="actions"><button class="primary">保存白名单</button></div>
         </form>
         <form class="panel card" id="rotate">
-          <h2><svg><use href="#key"/></svg>更换管理令牌</h2>
+          <h2><svg><use href="#key"/></svg>更换 API 管理令牌</h2>
           <label>新令牌<input type="password" id="replacement" autocomplete="new-password" minlength="32" required placeholder="至少 32 个可打印 ASCII 字符，不含空格"></label>
           <label>确认新令牌<input type="password" id="repeat" autocomplete="new-password" required placeholder="再次输入新令牌"></label>
-          <p>更新后将写入 admin.token，旧令牌立即失效。请同步更新接入的客户端。</p>
+          <p>更新后将写入 admin.token，旧令牌立即失效。请同步更新接入的客户端。后台登录密码不受影响。</p>
           <p class="error" role="alert"></p>
           <div class="actions"><button class="primary">更新令牌</button></div>
         </form>

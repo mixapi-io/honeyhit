@@ -9,10 +9,11 @@
 ```bash
 umask 077
 (set -C && sed 's/0\.0\.0\.0:8443/127.0.0.1:8443/' app.example.yaml > app.yaml) &&
-  ./honeyhit
+  vi app.yaml  # 填写 admin.username 和 admin.password
+./honeyhit
 ```
 
-1. 在同一台机器上打开 [http://127.0.0.1:8443/](http://127.0.0.1:8443/)。首次启动会创建 `honeyhit.db` 和 `admin.token`，用令牌文件的内容登录。
+1. 在同一台机器上打开 [http://127.0.0.1:8443/](http://127.0.0.1:8443/)。首次启动会创建 `honeyhit.db` 和 `admin.token`，用配置的后台账号密码登录。管理令牌供 API 使用。
 2. 在“诱饵服务”中填写监听地址、端口和公布地址，点击“保存并启动”。新安装时两种诱饵均处于停止状态。
 3. 在“诱饵列表”中搜索调用方登记的 `bait_id`。按 `Ctrl+C` 可停止前台进程，重新运行 `./honeyhit` 后会恢复已启用的服务。
 
@@ -31,7 +32,7 @@ go build -o ./honeyhit ./cmd/honeyhit
 
 用 VS Code 打开仓库根目录，安装 Go 扩展和 Delve，按 **F5** 启动 `HoneyHit (bin)`。首次启动会创建 `bin/`，当 `bin/app.yaml` 和 `bin/config.yml` 都不存在时复制示例配置。后续启动保留已有配置。
 
-调试进程的工作目录是 `bin/`。默认数据库为 `bin/honeyhit.db`，登录令牌位于 `bin/admin.token`，与根目录的运行数据独立。示例监听 `0.0.0.0:8443`，新库未配置 `admin.allow` 时允许所有 IP 访问，管理接口仍需令牌。若端口已占用，请调整 `bin/app.yaml` 中的 `admin.listen`。
+调试进程的工作目录是 `bin/`。默认数据库为 `bin/honeyhit.db`，在 `bin/app.yaml` 中设置登录账号和密码，API 令牌位于 `bin/admin.token`，与根目录的运行数据独立。示例监听 `0.0.0.0:8443`，新库未配置 `admin.allow` 时允许所有 IP 访问，管理接口仍需令牌。若端口已占用，请调整 `bin/app.yaml` 中的 `admin.listen`。
 
 ## 检查服务
 
@@ -43,7 +44,7 @@ curl -fsS http://127.0.0.1:8443/api/v1/healthz
 
 返回 `{"ok":true}` 表示数据库可写，且没有已报告的监听故障。主动停止所有诱饵后，健康检查仍可成功。要确认客户端可用的地址，请查看后台运行状态和 [`GET /api/v1/info`](api.md#31-get-info--服务信息与诱饵面地址) 的 `surfaces`。
 
-接入同机的 [MixAPI 仁王盾](mixapi.md) 时，管理地址填 `http://127.0.0.1:8443`，管理令牌填 `admin.token` 文件里的内容。
+接入同机的 [MixAPI 仁王盾](mixapi.md) 时，管理地址填 `http://127.0.0.1:8443`，优先使用在「业务管理」中生成的 `renwang` 业务令牌，旧客户端仍可使用原管理令牌。详见[多业务升级步骤](mixapi.md#从仁王盾单业务升级)。
 
 <details>
 <summary>可选：在本机验证一次 HTTP 命中</summary>

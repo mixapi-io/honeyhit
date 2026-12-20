@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 HoneyHit 管理后台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 40 44">
+      <path fill="#ffbe30" stroke="#eaa81c" d="M17 2Q20 .3 23 2L36 9.5Q39 11 39 15V29Q39 33 36 34.5L23 42Q20 43.7 17 42L4 34.5Q1 33 1 29V15Q1 11 4 9.5Z"/>
+      <g fill="none" stroke="#21242b" stroke-width="2.4" stroke-linecap="round">
+        <path d="M17 17C8 4 3 24 15 22M23 17C32 4 37 24 25 22" fill="white"/>
+        <rect x="14" y="15" width="12" height="17" rx="6"/>
+        <path d="M15 21H25M15 26H25M20 32V34M18 15L15 10M22 15L25 10"/>
+      </g>
+    </symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="16" cy="8" r="5"/><path d="M12 12 3 21m3-3 2 2m1-5 2 2"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></symbol>
+  </svg>
+  <main id="login">
+    <form id="signin" class="panel" method="post">
+      <div class="brand"><svg><use href="#mark"/></svg>HoneyHit</div>
+      <h1>登录管理后台</h1>
+      <label>账号
+        <span class="field"><svg><use href="#user"/></svg><input id="username" name="username" placeholder="输入管理员账号" autocomplete="username" required autofocus></span>
+      </label>
+      <label>密码
+        <span class="field"><svg><use href="#key"/></svg><input id="password" name="password" type="password" placeholder="输入密码" autocomplete="current-password" required></span>
+      </label>
+      <p class="error" role="alert"></p>
+      <button class="primary">登录</button>
+    </form>
+  </main>
+</body>
+</html>

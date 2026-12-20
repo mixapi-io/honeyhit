@@ -82,7 +82,8 @@ type dedupeKey struct{ baitID, ip, channel string }
 type dayCounter struct{ day, name string }
 
 type Store struct {
-	db *sql.DB
+	tokenKeyPath string
+	db           *sql.DB
 
 	// DedupeWindow and DailyCap may be changed before the store is used.
 	DedupeWindow time.Duration
@@ -114,7 +115,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	if err := migrateNamespaces(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate namespaces: %w", err)
+	}
 	s := &Store{
+		tokenKeyPath: path + ".namespace.key",
 		db:           db,
 		DedupeWindow: DefaultDedupeWindow,
 		DailyCap:     DefaultDailyCap,
@@ -257,13 +263,13 @@ func (s *Store) RegisterBaits(ctx context.Context, in []BaitInput, now time.Time
 	nowMs := now.UnixMilli()
 	out := make([]BaitResult, 0, len(in))
 	for _, b := range in {
-		var kind, value string
+		var kind, value, owner string
 		var createdMs int64
-		err := tx.QueryRowContext(ctx, `SELECT kind, value, created_at FROM baits WHERE bait_id = ?`, b.BaitID).
-			Scan(&kind, &value, &createdMs)
+		err := tx.QueryRowContext(ctx, `SELECT kind, value, created_at, namespace FROM baits WHERE bait_id = ?`, b.BaitID).
+			Scan(&kind, &value, &createdMs, &owner)
 		switch {
 		case err == nil:
-			if kind != b.Kind || value != b.Value {
+			if owner != NamespaceID(ctx) || kind != b.Kind || value != b.Value {
 				return nil, &ConflictError{fmt.Sprintf("bait_id %s already registered with different value", b.BaitID)}
 			}
 			out = append(out, BaitResult{BaitID: b.BaitID, Kind: b.Kind, Created: false, CreatedAt: time.UnixMilli(createdMs)})
@@ -282,8 +288,8 @@ func (s *Store) RegisterBaits(ctx context.Context, in []BaitInput, now time.Time
 		}
 
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO baits (bait_id, kind, value, created_at) VALUES (?, ?, ?, ?)`,
-			b.BaitID, b.Kind, b.Value, nowMs); err != nil {
+			`INSERT INTO baits (bait_id, kind, value, created_at, namespace) VALUES (?, ?, ?, ?, ?)`,
+			b.BaitID, b.Kind, b.Value, nowMs, NamespaceID(ctx)); err != nil {
 			return nil, err
 		}
 		out = append(out, BaitResult{BaitID: b.BaitID, Kind: b.Kind, Created: true, CreatedAt: time.UnixMilli(nowMs)})
@@ -304,15 +310,15 @@ type BaitInfo struct {
 
 func (s *Store) GetBait(ctx context.Context, baitID string) (*BaitInfo, error) {
 	return scanBait(s.db.QueryRowContext(ctx,
-		`SELECT bait_id, kind, created_at, hit_count, last_hit_at FROM baits WHERE bait_id = ?`, baitID))
+		`SELECT bait_id, kind, created_at, hit_count, last_hit_at FROM baits WHERE bait_id = ? AND namespace = ?`, baitID, NamespaceID(ctx)))
 }
 
 // ListBaits omits values even at the SQL boundary. instr treats underscores
 // in a bait_id as literal characters and preserves case.
 func (s *Store) ListBaits(ctx context.Context, search, kind string, limit, offset int) ([]BaitInfo, bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT bait_id,kind,created_at,hit_count,last_hit_at FROM baits
-		WHERE (? = '' OR instr(bait_id, ?) > 0) AND (? = '' OR kind = ?)
-		ORDER BY created_at DESC, bait_id LIMIT ? OFFSET ?`, search, search, kind, kind, limit+1, offset)
+		WHERE namespace = ? AND (? = '' OR instr(bait_id, ?) > 0) AND (? = '' OR kind = ?)
+		ORDER BY created_at DESC, bait_id LIMIT ? OFFSET ?`, NamespaceID(ctx), search, search, kind, kind, limit+1, offset)
 	if err != nil {
 		return nil, false, err
 	}
@@ -352,12 +358,17 @@ func scanBait(row interface{ Scan(...any) error }) (*BaitInfo, error) {
 
 // LookupBait returns the bait_id registered with exactly this kind and value.
 func (s *Store) LookupBait(ctx context.Context, kind, value string) (string, bool, error) {
-	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT bait_id FROM baits WHERE kind = ? AND value = ?`, kind, value).Scan(&id)
+	id, _, ok, err := s.LookupBaitOwner(ctx, kind, value)
+	return id, ok, err
+}
+
+// LookupBaitOwner is for the shared listener. A request may span namespaces.
+func (s *Store) LookupBaitOwner(ctx context.Context, kind, value string) (id, owner string, found bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT bait_id,namespace FROM baits WHERE kind = ? AND value = ?`, kind, value).Scan(&id, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return "", "", false, nil
 	}
-	return id, err == nil, err
+	return id, owner, err == nil, err
 }
 
 // ---- hits ----
@@ -399,8 +410,8 @@ func (s *Store) RecordHit(ctx context.Context, h *model.Hit) (recorded bool, err
 
 	obsMs := observed.UnixMilli()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO hits (bait_id, kind, channel, observed_at, source_ip, source_port, detail) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		h.BaitID, h.Kind, h.Channel, obsMs, h.SourceIP, h.SourcePort, detail)
+		`INSERT INTO hits (bait_id, kind, channel, observed_at, source_ip, source_port, detail, namespace) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT namespace FROM baits WHERE bait_id=?))`,
+		h.BaitID, h.Kind, h.Channel, obsMs, h.SourceIP, h.SourcePort, detail, h.BaitID)
 	if err != nil {
 		return false, err
 	}
@@ -454,7 +465,7 @@ func (s *Store) sweepRecent(now time.Time) {
 func (s *Store) ListHits(ctx context.Context, after int64, limit int) (hits []model.Hit, hasMore bool, err error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT hit_id, bait_id, kind, channel, observed_at, source_ip, source_port, detail
-		 FROM hits WHERE hit_id > ? ORDER BY hit_id LIMIT ?`, after, limit+1)
+		 FROM hits WHERE namespace=? AND hit_id > ? ORDER BY hit_id LIMIT ?`, NamespaceID(ctx), after, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -576,8 +587,8 @@ func (s *Store) Counters(ctx context.Context, now time.Time) (Counters, error) {
 		return s.db.QueryRowContext(ctx, query, args...).Scan(dst)
 	}
 	if err := errors.Join(
-		q(&c.BaitsTotal, `SELECT COUNT(*) FROM baits`),
-		q(&c.HitsTotal, `SELECT COUNT(*) FROM hits`),
+		q(&c.BaitsTotal, `SELECT COUNT(*) FROM baits WHERE namespace=?`, NamespaceID(ctx)),
+		q(&c.HitsTotal, `SELECT COUNT(*) FROM hits WHERE namespace=?`, NamespaceID(ctx)),
 		q(&c.UnmatchedSSHAttemptsToday, `SELECT COALESCE(SUM(value), 0) FROM daily_counters WHERE day = ? AND name = ?`, d, counterUnmatchedSSH),
 		q(&c.UnmatchedHTTPRequestsToday, `SELECT COALESCE(SUM(value), 0) FROM daily_counters WHERE day = ? AND name = ?`, d, counterUnmatchedHTTP),
 		q(&c.SuppressedTotal, `SELECT COALESCE(SUM(value), 0) FROM counters WHERE name = ?`, counterSuppressed),

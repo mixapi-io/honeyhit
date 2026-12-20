@@ -55,10 +55,11 @@ func (l *listener) stop() {
 // Manager serializes configuration changes. Requests use immutable snapshots
 // for access checks and proxy handling, even while a new port is being bound.
 type Manager struct {
-	st     *store.Store
-	health *health.Status
-	log    *slog.Logger
-	access atomic.Pointer[access]
+	st      *store.Store
+	health  *health.Status
+	log     *slog.Logger
+	access  atomic.Pointer[access]
+	console *console
 
 	mu     sync.Mutex
 	cfg    settings
@@ -70,7 +71,8 @@ type Manager struct {
 func NewManager(ctx context.Context, c *config.Config, st *store.Store, hl *health.Status, logger *slog.Logger) (*Manager, error) {
 	m := &Manager{
 		st: st, health: hl, log: logger,
-		live: make(map[string]*listener), failed: make(map[string]string),
+		console: newConsole(c.WebUsername, c.WebPasswordHash),
+		live:    make(map[string]*listener), failed: make(map[string]string),
 	}
 	data, err := st.GetMeta(ctx, settingsKey)
 	var token string

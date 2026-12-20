@@ -88,19 +88,37 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/info", s.info)
 	mux.HandleFunc("POST /api/v1/baits", s.registerBaits)
 	mux.HandleFunc("GET /api/v1/baits", s.listBaits)
+	admin := http.NewServeMux()
+	admin.HandleFunc("GET /api/v1/namespaces", s.namespaces)
+	admin.HandleFunc("PUT /api/v1/namespaces/{id}", s.saveNamespace)
+	admin.HandleFunc("POST /api/v1/namespaces/{id}/token", s.namespaceToken)
+	admin.HandleFunc("DELETE /api/v1/namespaces/{id}/token", s.namespaceToken)
+	admin.HandleFunc("POST /api/v1/namespaces/{id}/token/copy", s.copyNamespaceToken)
 	if s.Manager != nil {
-		mux.HandleFunc("GET /api/v1/settings", s.settings)
-		mux.HandleFunc("PUT /api/v1/settings/services/{name}", s.updateService)
-		mux.HandleFunc("PUT /api/v1/settings/allow", s.updateAllow)
-		mux.HandleFunc("PUT /api/v1/settings/token", s.updateToken)
+		admin.HandleFunc("GET /api/v1/settings", s.settings)
+		admin.HandleFunc("PUT /api/v1/settings/services/{name}", s.updateService)
+		admin.HandleFunc("PUT /api/v1/settings/allow", s.updateAllow)
+		admin.HandleFunc("PUT /api/v1/settings/token", s.updateToken)
 	}
 	mux.HandleFunc("GET /api/v1/baits/{bait_id}", s.getBait)
 	mux.HandleFunc("GET /api/v1/hits", s.listHits)
 	mux.HandleFunc("GET /api/v1/healthz", s.healthz)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if isBusiness(r.Context()) {
+			writeError(w, 403, "forbidden", "需要管理令牌")
+			return
+		}
+		admin.ServeHTTP(w, r)
+	})
+	admin.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 
+	var console *console
+	if s.Manager != nil {
+		console = s.Manager.console
+	}
+	webHandler := console.handler(mux, s)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -114,12 +132,15 @@ func (s *Server) Handler() http.Handler {
 			}
 			sum = a.token
 		}
-		if serveUI(w, r) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			webHandler.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != "/api/v1/healthz" && !authorized(r, sum) {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing bearer token")
-			return
+		if r.URL.Path != "/api/v1/healthz" {
+			r = s.scopedRequest(w, r, authorized(r, sum))
+			if r == nil {
+				return
+			}
 		}
 		mux.ServeHTTP(w, r)
 	})
@@ -150,17 +171,23 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "counters", err)
 		return
 	}
+	var stats any = counters
+	if isBusiness(ctx) {
+		stats = map[string]int64{"baits_total": counters.BaitsTotal, "hits_total": counters.HitsTotal}
+	}
 	surfaces := s.Surfaces
 	if s.Manager != nil {
 		surfaces = s.Manager.surfaces()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"service":     "honeyhit",
-		"version":     Version,
-		"instance_id": id,
-		"now":         model.FormatTime(now),
-		"surfaces":    surfaces,
-		"counters":    counters,
+		"service":        "honeyhit",
+		"version":        Version,
+		"instance_id":    id,
+		"now":            model.FormatTime(now),
+		"surfaces":       surfaces,
+		"counters":       stats,
+		"namespace":      store.NamespaceID(ctx),
+		"business_token": isBusiness(ctx),
 	})
 }
 
@@ -241,7 +268,7 @@ func (s *Server) registerBaits(w http.ResponseWriter, r *http.Request) {
 	for i, b := range res {
 		out[i] = baitResp{BaitID: b.BaitID, Kind: b.Kind, Created: b.Created, CreatedAt: model.Time(b.CreatedAt)}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"baits": out})
+	writeJSON(w, http.StatusOK, map[string]any{"namespace": store.NamespaceID(r.Context()), "baits": out})
 }
 
 func (s *Server) getBait(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +320,7 @@ func (s *Server) listBaits(w http.ResponseWriter, r *http.Request) {
 	for i, b := range rows {
 		out[i] = baitSummaryOf(b)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"baits": out, "has_more": more})
+	writeJSON(w, http.StatusOK, map[string]any{"namespace": store.NamespaceID(r.Context()), "baits": out, "has_more": more})
 }
 
 func (s *Server) listHits(w http.ResponseWriter, r *http.Request) {
@@ -325,7 +352,7 @@ func (s *Server) listHits(w http.ResponseWriter, r *http.Request) {
 	if len(hits) > 0 {
 		next = hits[len(hits)-1].HitID
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hits": hits, "next_after": next, "has_more": hasMore})
+	writeJSON(w, http.StatusOK, map[string]any{"namespace": store.NamespaceID(r.Context()), "hits": hits, "next_after": next, "has_more": hasMore})
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {

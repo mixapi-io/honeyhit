@@ -12,13 +12,14 @@ HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API 
 
 首次安装时将 `app.example.yaml` 复制为 `app.yaml`。**示例监听所有网卡，新库未配置 `admin.allow` 时允许所有来源。** 仅在本机使用时，请在启动前将 `admin.listen` 改为 `127.0.0.1:8443`。
 
-启动后打开 [管理后台](http://127.0.0.1:8443/)，用工作目录中 `admin.token` 的内容登录。新安装时 HTTP 和 SSH 诱饵均已关闭。
+在 `app.yaml` 中设置 `admin.username` 和 `admin.password`，启动后用账号密码登录[管理后台](http://127.0.0.1:8443/)。密码留空时关闭网页登录。`admin.token` 仅用于 API。新安装时 HTTP 和 SSH 诱饵均已关闭。
 
 - **诱饵服务** 配置监听地址、端口、公布地址和 HTTP 可信代理，点击“保存并启动”。下次启动会恢复已启用的服务。
-- **诱饵列表** 按 `bait_id` 片段和类型查找已登记的诱饵，查看登记时间、命中次数和最近命中时间。
+- **业务管理** 新建业务、修改显示名称，生成、更换或撤销独立业务令牌。旧库升级自动归入 `renwang`。详见[业务隔离](docs/api.md#30-业务隔离)。
+- **诱饵列表** 选择业务后按 `bait_id` 片段和类型查找已登记的诱饵，查看登记时间、命中次数和最近命中时间。
 - **访问控制** 维护来源白名单和更换管理令牌。更换后请同步更新接入的客户端。
 
-后台将服务设置和白名单写入 SQLite。迁移实例时请同时保留数据库、`app.yaml` 和 `admin.token`。
+后台将服务设置和白名单写入 SQLite。迁移实例时请同时保留数据库、`app.yaml` 和 `admin.token`。若有 `<数据库路径>.namespace.key`，应单独安全备份，并在迁移时一并恢复。
 
 ## 如何确认命中对应哪个上游渠道？
 
@@ -42,7 +43,7 @@ HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API 
 
 同一轮向同一渠道重试可能沿用原密码和编号。换渠道或开始新一轮投放时，会重新生成。多实例复核时还应核对 `instance_id`。
 
-HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L354)及以下测试。
+HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L365)及以下测试。
 
 [登记冲突测试](internal/store/store_test.go#L25) · [SSH 匹配测试](internal/sshbait/sshbait_test.go#L20) · [命中分类规则](docs/mixapi.md#5-仁王盾如何判定)
 

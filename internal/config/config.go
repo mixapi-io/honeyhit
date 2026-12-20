@@ -9,6 +9,9 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"gopkg.in/yaml.v3"
 )
@@ -34,8 +37,10 @@ type Config struct {
 		} `yaml:"ssh"`
 	} `yaml:"baits"`
 
-	AdminAllow []netip.Prefix `yaml:"-"`
-	RealIPFrom []netip.Prefix `yaml:"-"`
+	WebUsername     string         `yaml:"-"`
+	WebPasswordHash []byte         `yaml:"-"`
+	AdminAllow      []netip.Prefix `yaml:"-"`
+	RealIPFrom      []netip.Prefix `yaml:"-"`
 }
 
 type legacyConfig struct {
@@ -108,8 +113,10 @@ func decode(data []byte) (*Config, error) {
 func decodeApp(data []byte) (*Config, error) {
 	var app struct {
 		Admin struct {
-			Listen string   `yaml:"listen"`
-			Allow  []string `yaml:"allow"`
+			Listen   string   `yaml:"listen"`
+			Username string   `yaml:"username"`
+			Password string   `yaml:"password"`
+			Allow    []string `yaml:"allow"`
 		} `yaml:"admin"`
 		Database struct {
 			Path string `yaml:"path"`
@@ -119,6 +126,21 @@ func decodeApp(data []byte) (*Config, error) {
 		return nil, err
 	}
 	c := new(Config)
+	c.WebUsername = strings.TrimSpace(app.Admin.Username)
+	// A missing password disables web login without affecting API clients.
+	if password := app.Admin.Password; password != "" {
+		if c.WebUsername == "" {
+			return nil, errors.New("admin.username is required for web login")
+		}
+		if strings.TrimSpace(password) == "" || len(password) > 72 {
+			return nil, errors.New("admin.password must be nonblank and at most 72 bytes")
+		}
+		digest, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+		if err != nil {
+			return nil, err
+		}
+		c.WebPasswordHash = digest
+	}
 	c.Admin.Listen = app.Admin.Listen
 	c.Admin.Allow = app.Admin.Allow
 	c.Database.Path = app.Database.Path

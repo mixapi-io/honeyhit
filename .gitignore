@@ -8,3 +8,4 @@ config.yaml
 admin.token
 app.yaml
 /bin/__debug_bin*
+*.namespace.key

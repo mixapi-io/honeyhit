@@ -4,7 +4,7 @@ const names = ["http", "ssh"];
 const labels = { api_key: "API Key", url_token: "URL 令牌", ssh_password: "SSH 密码" };
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium", hour12: false });
 const limit = 25;
-let token = "", settings, page = "services", offset = 0, timer;
+let settings, page = "services", offset = 0, timer;
 let busy = false;
 
 function notice(message) {
@@ -14,21 +14,29 @@ function notice(message) {
   timer = setTimeout(() => $("#toast").hidden = true, 2800);
 }
 
-function logout() {
-  token = "";
-  location.reload();
+async function logout() {
+  hideIssued();
+  try {
+    const response = await fetch("/console/logout", {
+      method: "POST", headers: { "X-HoneyHit-Console": "1" }, redirect: "error"
+    });
+    if (!response.ok) throw new Error();
+    location.replace("/");
+  } catch {
+    notice("退出失败，请检查网络后重试。");
+  }
 }
 
-async function api(path, body) {
-  const response = await fetch("/api/v1/" + path, {
-    method: body ? "PUT" : "GET",
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+async function api(path, body, method = body ? "PUT" : "GET") {
+  const response = await fetch("/console/api/v1/" + path, {
+    method,
+    headers: { "X-HoneyHit-Console": "1", "Content-Type": "application/json" },
     body: JSON.stringify(body),
     redirect: "error"
   });
   if (response.status === 401) {
-    if (!$("#app").hidden) logout();
-    throw new Error("管理令牌无效，请重新输入。");
+    location.replace("/");
+    throw new Error("登录已过期，请重新登录。");
   }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error?.message || "操作失败，请重试。");
@@ -44,7 +52,7 @@ async function run(action, error = $("#problem")) {
   try {
     await action();
   } catch (e) {
-    error.textContent = e instanceof TypeError ? "无法访问管理接口，请检查连接和令牌。" : e.message;
+    error.textContent = e instanceof TypeError ? "无法访问管理接口，请检查网络连接。" : e.message;
   } finally {
     busy = false;
     controls.forEach(b => b.disabled = false);
@@ -114,13 +122,13 @@ async function loadSettings() {
 }
 
 async function loadList(start) {
-  const params = new URLSearchParams({ limit, offset: start, kind: $("#kind").value, q: $("#query").value.trim() });
+  const params = new URLSearchParams({ limit, offset: start, namespace: $("#namespace").value, kind: $("#kind").value, q: $("#query").value.trim() });
   const data = await api("baits?" + params);
   offset = start;
   $("#rows").replaceChildren();
   for (const bait of data.baits) {
     const row = $("#rows").insertRow();
-    const values = [bait.bait_id, labels[bait.kind], dates.format(new Date(bait.created_at)),
+    const values = [bait.bait_id, data.namespace, labels[bait.kind], dates.format(new Date(bait.created_at)),
       bait.hit_count, bait.last_hit_at ? dates.format(new Date(bait.last_hit_at)) : "—"];
     values.forEach((value, i) => {
       const cell = row.insertCell();
@@ -135,17 +143,24 @@ async function loadList(start) {
 }
 
 async function refresh() {
-  if (page === "registry") return loadList(offset);
+  if (page === "business") return loadNamespaces();
+  if (page === "registry") {
+    const selected = $("#namespace").value;
+    const { namespaces } = await api("namespaces");
+    $("#namespace").replaceChildren(...namespaces.map(n => new Option(n.label + " · " + n.namespace, n.namespace, false, n.namespace === selected)));
+    return loadList(offset);
+  }
   if (page === "security") return loadSettings();
-  const [info] = await Promise.all([api("info"), loadSettings()]);
+  const [info, { namespaces }] = await Promise.all([api("info"), api("namespaces"), loadSettings()]);
   $("#instance").textContent = "实例 " + info.instance_id;
   $("#version").textContent = "HoneyHit v" + info.version;
-  $("#total").textContent = info.counters.baits_total.toLocaleString();
-  $("#hits").textContent = info.counters.hits_total.toLocaleString();
+  $("#total").textContent = namespaces.reduce((sum, n) => sum + n.baits_total, 0).toLocaleString();
+  $("#hits").textContent = namespaces.reduce((sum, n) => sum + n.hits_total, 0).toLocaleString();
 }
 
 function selectPage(button) {
   $("#toast").hidden = true;
+  hideIssued();
   page = button.dataset.page;
   for (const tab of document.querySelectorAll("nav button")) {
     const selected = tab === button;
@@ -166,16 +181,6 @@ for (const tab of document.querySelectorAll("nav button")) {
 }
 $("#refresh").onclick = () => run(refresh);
 $("#logout").onclick = logout;
-$("#signin").onsubmit = event => {
-  event.preventDefault();
-  run(async () => {
-    token = $("#secret").value.trim();
-    $("#secret").value = "";
-    await refresh();
-    $("#login").hidden = true;
-    $("#app").hidden = false;
-  }, $("#signin .error"));
-};
 $("#filters").onsubmit = event => {
   event.preventDefault();
   run(() => loadList(0));
@@ -196,10 +201,129 @@ $("#rotate").onsubmit = event => {
   run(async () => {
     const replacement = $("#replacement").value;
     if (replacement !== $("#repeat").value) throw new Error("两次输入的令牌不一致。");
-    if (replacement === token) throw new Error("新令牌与当前令牌相同。");
     await api("settings/token", { token: replacement });
-    token = replacement;
     $("#rotate").reset();
     notice("令牌已更新，请同步更新客户端");
   }, $("#rotate .error"));
 };
+
+function hideIssued() {
+  $("#issued-token").value = "";
+  $("#issued-name").textContent = "";
+  $("#issued").hidden = true;
+}
+
+function showIssued(namespace, token) {
+  $("#issued-name").textContent = namespace;
+  $("#issued").hidden = false;
+  $("#issued-token").value = token;
+  $("#issued-token").select();
+}
+
+async function copyToken(namespace, token) {
+  if (!token) {
+    hideIssued();
+    const data = await api("namespaces/" + namespace + "/token/copy", undefined, "POST");
+    token = data.token;
+  }
+  if (!token) throw new Error("当前没有可复制的令牌，请刷新业务列表。");
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(token);
+      notice("已复制 " + namespace + " 的令牌");
+      return;
+    } catch {
+      // HTTP consoles and restrictive clipboard policies need a selection.
+    }
+  }
+  const field = $("#issued-token");
+  const hidden = $("#issued").hidden;
+  showIssued(namespace, token);
+  field.focus();
+  field.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    // Keep the selected field available for manual copying.
+  }
+  if (copied && hidden) hideIssued();
+  notice(copied ? "已复制 " + namespace + " 的令牌" : "自动复制失败，已选中令牌，请手动复制。");
+}
+
+function editNamespace(item) {
+  $("#ns-id").readOnly = Boolean(item);
+  $("#ns-id").value = item?.namespace || "";
+  $("#ns-label").value = item?.label || "";
+  $("#ns-cancel").hidden = !item;
+  $("#namespace-form h2").textContent = item ? "编辑业务" : "新增业务";
+  if (item) $("#ns-label").focus();
+}
+
+async function changeToken(item, revoke) {
+  if (item.token_set && !confirm("确认" + (revoke ? "撤销" : "更换") + "「" + item.label + "」的业务令牌？旧业务令牌将立即失效。")) return;
+  hideIssued();
+  const data = await api("namespaces/" + item.namespace + "/token", undefined, revoke ? "DELETE" : "POST");
+  if (revoke) notice("业务令牌已撤销");
+  else showIssued(item.namespace, data.token);
+  await loadNamespaces();
+}
+
+async function loadNamespaces() {
+  const { namespaces } = await api("namespaces");
+  $("#ns-cards").replaceChildren(...namespaces.map(item => {
+    const card = document.createElement("article");
+    card.className = "panel card";
+    const title = document.createElement("h2");
+    title.textContent = item.label + " · " + item.namespace;
+    const summary = document.createElement("p");
+    summary.textContent = item.baits_total + " 条诱饵 · " + item.hits_total + " 次命中 · " + (item.token_set ? "已配置业务令牌" : "未配置业务令牌");
+    card.append(title, summary);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    function add(label, action) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.onclick = () => run(action);
+      actions.append(button);
+      return button;
+    }
+    add("编辑", () => editNamespace(item));
+    if (item.token_set) {
+      const copy = add("复制令牌", () => copyToken(item.namespace));
+      if (!item.token_copyable) {
+        copy.disabled = true;
+        const hint = document.createElement("p");
+        hint.textContent = "旧令牌仅保存摘要，仍然有效。如需复制，请更换令牌并同步更新客户端。";
+        card.append(hint);
+      }
+      add("撤销令牌", () => changeToken(item, true));
+    }
+    add(item.token_set ? "更换令牌" : "生成令牌", () => changeToken(item, false));
+    card.append(actions);
+    return card;
+  }));
+}
+
+$("#namespace-form").onsubmit = event => {
+  event.preventDefault();
+  run(async () => {
+    const id = $("#ns-id").value;
+    if (!$("#ns-id").readOnly && (await api("namespaces")).namespaces.some(n => n.namespace === id)) {
+      throw new Error("业务标识已存在，请选择编辑。");
+    }
+    await api("namespaces/" + id, { label: $("#ns-label").value });
+    editNamespace();
+    await loadNamespaces();
+    notice("业务已保存");
+  });
+};
+$("#ns-cancel").onclick = () => editNamespace();
+$("#copy-issued").onclick = () => run(() => copyToken($("#issued-name").textContent, $("#issued-token").value));
+$("#dismiss").onclick = hideIssued;
+$("#namespace").onchange = () => run(() => loadList(0));
+
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+run(refresh);

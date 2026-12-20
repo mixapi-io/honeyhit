@@ -121,3 +121,16 @@ tr:hover { background: #fffbf0 }
   .pager { border-top: 1px solid var(--line) }
   #toast { width: max-content; max-width: 90% }
 }
+#business > .panel { margin-bottom: 20px }
+#business .address { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+#ns-cards .card, #filters select { min-width: 0; max-width: 100% }
+#ns-cards h2, td { overflow-wrap: anywhere }
+#ns-cards .actions { flex-wrap: wrap }
+#issued-name { overflow-wrap: anywhere }
+#namespace { max-width: 260px }
+#filters { flex-wrap: wrap }
+@media (max-width: 560px) {
+  #business .address { grid-template-columns: minmax(0, 1fr); gap: 0 }
+  nav svg { display: none }
+  #filters #namespace { max-width: none; flex-basis: 100% }
+}

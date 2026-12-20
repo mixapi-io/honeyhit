@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 
 	"honeyhit/internal/config"
 )
@@ -99,6 +100,10 @@ func (s *Server) updateToken(w http.ResponseWriter, r *http.Request) {
 	if !readSettings(w, r, &req) {
 		return
 	}
+	if strings.HasPrefix(req.Token, "hhb_") {
+		writeError(w, 400, "invalid_request", "管理令牌不能使用业务令牌前缀")
+		return
+	}
 	if !config.ValidToken(req.Token) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "管理令牌至少需要 32 个可打印 ASCII 字符，不能包含空格")
 		return
@@ -106,7 +111,7 @@ func (s *Server) updateToken(w http.ResponseWriter, r *http.Request) {
 	m := s.Manager
 	m.mu.Lock()
 	current := m.access.Load()
-	if !authorized(r, current.token) {
+	if !isConsole(r.Context()) && !authorized(r, current.token) {
 		m.mu.Unlock()
 		writeError(w, http.StatusUnauthorized, "unauthorized", "管理令牌已更新，请重新登录")
 		return

@@ -253,3 +253,26 @@ func TestSameBaitInTwoPlaces(t *testing.T) {
 		t.Fatalf("bait left in detail: query=%q headers=%v", d.Query, d.Headers)
 	}
 }
+
+func TestMixedNamespacesOmitSharedPayload(t *testing.T) {
+	st, srv := setup(t)
+	other := store.WithNamespace(t.Context(), "merchant")
+	if err := st.SaveNamespace(other, "merchant", "商户"); err != nil {
+		t.Fatal(err)
+	}
+	const otherToken = "merchant_test_only"
+	if _, err := st.RegisterBaits(other, []store.BaitInput{{BaitID: "b_other", Kind: model.KindURLToken, Value: otherToken}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	send(t, srv, "POST", "/v1/"+otherToken+"?q=private", map[string]string{"X-Api-Key": apiKey, "X-Test": "private"}, "private")
+	for _, ctx := range []context.Context{t.Context(), other} {
+		hits, _, err := st.ListHits(ctx, 0, 10)
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("hits: %v %v", hits, err)
+		}
+		d := hits[0].HTTP
+		if d.MatchedIn == "" || d.Path != "" || d.Query != "" || len(d.Headers) != 0 || d.BodyPreview != "" || d.BodySHA256 != "" {
+			t.Fatalf("unexpected shared details: %+v", d)
+		}
+	}
+}

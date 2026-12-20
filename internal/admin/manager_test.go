@@ -173,7 +173,7 @@ func TestLegacyImportAndRestart(t *testing.T) {
 func TestWebAndAccessControl(t *testing.T) {
 	initApp(t)
 	e, m := managed(t)
-	for _, path := range []string{"/", "/app.js", "/app.css"} {
+	for _, path := range []string{"/", "/login.js", "/app.css"} {
 		res, err := e.srv.Client().Get(e.srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
