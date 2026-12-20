@@ -13,9 +13,9 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 
 | 监听 | 默认 | 用途 | 鉴权 |
 |---|---|---|---|
-| `ssh_listen` | `:22` | SSH 诱饵 | 无（公网） |
-| `http_listen` | `127.0.0.1:8080`（明文 HTTP，由前置 nginx 终结 HTTPS） | URL 诱饵、API key 诱饵 | 无（公网经 nginx） |
-| `admin_listen` | `:8443`（明文 HTTP，仅经内网/Tailscale 访问） | 管理接口（第 3 节） | IP 白名单 + Bearer token |
+| `baits.ssh.listen` | `:22` | SSH 诱饵 | 无（公网） |
+| `baits.http.listen` | `127.0.0.1:8080`（明文 HTTP，由前置 nginx 终结 HTTPS） | URL 诱饵、API key 诱饵 | 无（公网经 nginx） |
+| `admin.listen` | `127.0.0.1:8443`（明文 HTTP，默认仅本机访问） | 管理接口（第 3 节） | IP 白名单 + Bearer token |
 
 真实 SSH 管理口须改到其他端口并仅放行运维 IP，由部署方在系统层处理，不属于 HoneyHit。
 
@@ -29,7 +29,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 ### 1.2 HTTP 诱饵
 
 - HTTPS 由前置 nginx 终结（证书、80→443 跳转均由 nginx 处理，参考 `deploy/nginx.conf.example`），HoneyHit 只监听明文 HTTP。
-- 客户端地址：直连对端在 `trusted_proxies` 内时取 `X-Real-IP` / `X-Real-Port`（这两个头不计入明细 `headers`），否则取 TCP 对端地址，伪造的这两个头原样留在明细里。
+- 客户端地址：直连对端在 `baits.http.real_ip_from` 内时取 `X-Real-IP` / `X-Real-Port`（这两个头不计入明细 `headers`），否则取 TCP 对端地址，伪造的这两个头原样留在明细里。
 - 响应头 `Server: nginx`，任何路径都不暴露 HoneyHit 身份。
 - **API key 诱饵：** 路径 `/v1/*`（任意方法）。从以下位置取候选 key，任一与已登记的 `api_key` 完全相等即命中：
   - `Authorization: Bearer <key>`
@@ -63,7 +63,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 ## 3. 管理接口
 
 - 基址：`http://<admin_host>:<admin_port>/api/v1`（明文 HTTP；管理口只应经 Tailscale 等已加密的内网访问，不对公网开放）
-- 鉴权：`Authorization: Bearer <admin_token>`（常量时间比较）；来源 IP 不在 `admin_allow_cidrs` 内直接断开连接（不返回 HTTP 响应）。
+- 鉴权：`Authorization: Bearer <token>`（常量时间比较）；来源 IP 不在 `admin.allow` 内直接断开连接（不返回 HTTP 响应）。
 - 请求/响应均为 `application/json; charset=utf-8`；时间一律 RFC 3339、UTC、毫秒精度（如 `2026-10-01T08:30:12.345Z`）。HoneyHit 所在机器必须开启 NTP，调用方会用这些时间与投放时间比较。
 - 错误统一格式：
 
@@ -93,7 +93,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
   "instance_id": "c7f3e1d2",
   "now": "2026-10-01T08:30:12.345Z",
   "surfaces": {
-    "ssh":  {"host": "203.0.113.10", "port": 22},
+    "ssh":  {"host": "203.0.113.10", "hosts": ["203.0.113.10", "ssh.example.com"], "port": 22},
     "http": {"base_urls": ["https://cdn-mirror-example.net"]}
   },
   "counters": {
@@ -107,7 +107,9 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 ```
 
 - `instance_id` 随 SQLite 数据库持久化。迁移时沿用原库可保留实例标识。启用新库时，调用方应使用新实例对应的游标。
-- `surfaces.ssh.host`：配置项 `public_ssh_host`，未配置时为空串（表示该实例不提供 SSH 诱饵）。
+- `surfaces.ssh.hosts` 按配置顺序列出 `baits.ssh.advertised_hosts`，共用 `surfaces.ssh.port` 指定的监听端口。
+- `surfaces.ssh.host` 保留给旧客户端，取列表第一项。SSH 关闭时，`hosts` 为 `[]`，`host` 为空串，`port` 为 `0`。
+- `surfaces.http.base_urls` 按 `baits.http.advertised_hosts` 顺序返回 HTTPS 地址，HTTP 关闭时为 `[]`。
 
 ### 3.2 `POST /baits` —— 登记诱饵（批量、幂等）
 
@@ -221,7 +223,7 @@ v1 不提供删除或停用：诱饵可能在数月后才被使用，应长期�
 
 ## 4. HoneyHit 配置项
 
-HoneyHit 启动时读取当前工作目录中的 `config.yml`。`admin_allow_cidrs` 必填，`admin_token` 留空时自动生成并复用同目录下的 `admin.token`。管理接口使用明文 HTTP，只允许本机或加密内网访问。
+HoneyHit 启动时读取当前工作目录中的 `config.yml`。新格式下 `admin.allow` 默认仅允许本机，`admin.token` 留空时自动生成并复用同目录下的 `admin.token`。管理接口使用明文 HTTP，只允许本机或加密内网访问。
 
 完整字段、默认值和示例见[配置说明](config.md)。
 

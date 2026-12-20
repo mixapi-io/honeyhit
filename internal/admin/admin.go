@@ -39,12 +39,31 @@ type Surfaces struct {
 }
 
 type SSHSurface struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	Host  string   `json:"host"` // First entry for clients predating hosts.
+	Hosts []string `json:"hosts"`
+	Port  int      `json:"port"`
 }
 
 type HTTPSurface struct {
 	BaseURLs []string `json:"base_urls"`
+}
+
+// NewSurfaces preserves the configured order and reports disabled lists as [].
+func NewSurfaces(httpHosts, sshHosts []string, sshPort int) Surfaces {
+	s := Surfaces{
+		HTTP: HTTPSurface{BaseURLs: make([]string, len(httpHosts))},
+		SSH:  SSHSurface{Hosts: []string{}},
+	}
+	for i, host := range httpHosts {
+		if strings.Contains(host, ":") { // Bare IPv6 address.
+			host = "[" + host + "]"
+		}
+		s.HTTP.BaseURLs[i] = "https://" + host
+	}
+	if len(sshHosts) > 0 {
+		s.SSH = SSHSurface{Host: sshHosts[0], Hosts: sshHosts, Port: sshPort}
+	}
+	return s
 }
 
 type Server struct {

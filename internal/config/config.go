@@ -2,20 +2,48 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
+	Database struct {
+		Path string `yaml:"path"`
+	} `yaml:"database"`
+	Admin struct {
+		Listen string   `yaml:"listen"`
+		Token  string   `yaml:"token"`
+		Allow  []string `yaml:"allow"`
+	} `yaml:"admin"`
+	Baits struct {
+		HTTP struct {
+			Listen          string   `yaml:"listen"`
+			AdvertisedHosts []string `yaml:"advertised_hosts"`
+			RealIPFrom      []string `yaml:"real_ip_from"`
+		} `yaml:"http"`
+		SSH struct {
+			Listen          string   `yaml:"listen"`
+			AdvertisedHosts []string `yaml:"advertised_hosts"`
+		} `yaml:"ssh"`
+	} `yaml:"baits"`
+
+	AdminAllow []netip.Prefix `yaml:"-"`
+	RealIPFrom []netip.Prefix `yaml:"-"`
+}
+
+type legacyConfig struct {
 	DBPath          string   `yaml:"db_path"`
 	PublicHosts     []string `yaml:"public_hosts"`
 	PublicSSHHost   string   `yaml:"public_ssh_host"`
@@ -25,11 +53,55 @@ type Config struct {
 	AdminToken      string   `yaml:"admin_token"`
 	AdminAllowCIDRs []string `yaml:"admin_allow_cidrs"`
 	TrustedProxies  []string `yaml:"trusted_proxies"`
+}
 
-	// Parsed forms of AdminAllowCIDRs and TrustedProxies; plain addresses
-	// become /32 or /128.
-	AdminAllow []netip.Prefix `yaml:"-"`
-	Trusted    []netip.Prefix `yaml:"-"`
+// Preserve the old defaults, especially the location of the existing database.
+func (old *legacyConfig) convert() (*Config, error) {
+	if len(old.AdminAllowCIDRs) == 0 {
+		return nil, errors.New("admin_allow_cidrs is required")
+	}
+	if old.AdminToken != "" && len(old.AdminToken) < 32 {
+		return nil, errors.New("admin_token must be at least 32 bytes")
+	}
+	c := new(Config)
+	c.Database.Path = cmp.Or(old.DBPath, "/data/honeyhit.db")
+	c.Admin.Listen = cmp.Or(old.AdminListen, ":8443")
+	c.Admin.Token = old.AdminToken
+	c.Admin.Allow = old.AdminAllowCIDRs
+	c.Baits.HTTP.Listen = old.HTTPListen
+	c.Baits.HTTP.AdvertisedHosts = old.PublicHosts
+	c.Baits.HTTP.RealIPFrom = old.TrustedProxies
+	c.Baits.SSH.Listen = old.SSHListen
+	if old.PublicSSHHost != "" {
+		c.Baits.SSH.AdvertisedHosts = []string{old.PublicSSHHost}
+	}
+	return c, nil
+}
+
+func decode(data []byte) (*Config, error) {
+	// The decoder allocates each inline pointer only if its keys are present.
+	var file struct {
+		Current *Config       `yaml:",inline"`
+		Legacy  *legacyConfig `yaml:",inline"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&file); err != nil {
+		return nil, err
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("expected a single YAML document")
+	}
+	if file.Legacy != nil {
+		if file.Current != nil {
+			return nil, errors.New("cannot mix legacy and nested configuration fields")
+		}
+		return file.Legacy.convert()
+	}
+	if file.Current == nil {
+		return nil, errors.New("expected database, admin or baits configuration")
+	}
+	return file.Current, nil
 }
 
 // Load reads the required config.yml in the working directory.
@@ -39,28 +111,31 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var c Config
-	if err := yaml.Unmarshal(data, &c); err != nil {
+	c, err := decode(data)
+	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
-	c.DBPath = cmp.Or(c.DBPath, "/data/honeyhit.db")
-	c.SSHListen = cmp.Or(c.SSHListen, ":22")
-	c.HTTPListen = cmp.Or(c.HTTPListen, "127.0.0.1:8080")
-	c.AdminListen = cmp.Or(c.AdminListen, ":8443")
-	if len(c.TrustedProxies) == 0 {
-		c.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
+	c.Database.Path = cmp.Or(c.Database.Path, "./honeyhit.db")
+	c.Admin.Listen = cmp.Or(c.Admin.Listen, "127.0.0.1:8443")
+	if c.Admin.Allow == nil {
+		c.Admin.Allow = []string{"127.0.0.1"}
+	}
+	c.Baits.SSH.Listen = cmp.Or(c.Baits.SSH.Listen, ":22")
+	c.Baits.HTTP.Listen = cmp.Or(c.Baits.HTTP.Listen, "127.0.0.1:8080")
+	if len(c.Baits.HTTP.RealIPFrom) == 0 {
+		c.Baits.HTTP.RealIPFrom = []string{"127.0.0.1/32", "::1/128"}
 	}
 	if err := c.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if c.AdminToken == "" {
-		c.AdminToken, err = loadOrCreateAdminToken()
+	if c.Admin.Token == "" {
+		c.Admin.Token, err = loadOrCreateAdminToken()
 		if err != nil {
 			return nil, err
 		}
 	}
-	return &c, nil
+	return c, nil
 }
 
 func loadOrCreateAdminToken() (string, error) {
@@ -102,26 +177,34 @@ func loadOrCreateAdminToken() (string, error) {
 
 func (c *Config) validate() error {
 	var errs []error
-	if c.AdminToken != "" && len(c.AdminToken) < 32 {
-		errs = append(errs, errors.New("admin_token must be at least 32 bytes"))
+	if c.Admin.Token != "" && len(c.Admin.Token) < 32 {
+		errs = append(errs, errors.New("admin.token must be at least 32 bytes"))
 	}
-	if len(c.AdminAllowCIDRs) == 0 {
-		errs = append(errs, errors.New("admin_allow_cidrs is required"))
+	if len(c.Admin.Allow) == 0 {
+		errs = append(errs, errors.New("admin.allow must not be empty"))
 	}
 	var err error
-	if c.AdminAllow, err = parsePrefixes("admin_allow_cidrs", c.AdminAllowCIDRs); err != nil {
+	if c.AdminAllow, err = parsePrefixes("admin.allow", c.Admin.Allow); err != nil {
 		errs = append(errs, err)
 	}
-	if c.Trusted, err = parsePrefixes("trusted_proxies", c.TrustedProxies); err != nil {
+	if c.RealIPFrom, err = parsePrefixes("baits.http.real_ip_from", c.Baits.HTTP.RealIPFrom); err != nil {
 		errs = append(errs, err)
 	}
-	for _, h := range c.PublicHosts {
-		if h == "" || strings.ContainsAny(h, "/: ") {
-			errs = append(errs, fmt.Errorf("public_hosts: %q must be a bare host name", h))
+	for key, hosts := range map[string][]string{
+		"baits.http.advertised_hosts": c.Baits.HTTP.AdvertisedHosts,
+		"baits.ssh.advertised_hosts":  c.Baits.SSH.AdvertisedHosts,
+	} {
+		for i, h := range hosts {
+			if ip, err := netip.ParseAddr(h); err == nil && ip.Zone() == "" {
+				continue
+			}
+			if h == "" || strings.ContainsAny(h, `/:?#@[]%\`) || strings.IndexFunc(h, unicode.IsSpace) >= 0 {
+				errs = append(errs, fmt.Errorf("%s[%d]: %q must be a bare host name or IP", key, i, h))
+			}
 		}
 	}
 	for key, addr := range map[string]string{
-		"ssh_listen": c.SSHListen, "http_listen": c.HTTPListen, "admin_listen": c.AdminListen,
+		"baits.ssh.listen": c.Baits.SSH.Listen, "baits.http.listen": c.Baits.HTTP.Listen, "admin.listen": c.Admin.Listen,
 	} {
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", key, err))

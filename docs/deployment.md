@@ -56,8 +56,8 @@ curl -fsS "$api/hits?after=0" -H "$auth"
 
 按需修改 [config.yml](config.md)，保存后重启。
 
-- **HTTP 诱饵** 将 `public_hosts` 中的 `localhost` 换成自己的域名，按 [nginx 示例](../deploy/nginx.conf.example) 配置 HTTPS 转发。
-- **SSH 诱饵** 填写 `public_ssh_host`，将 `ssh_listen` 设为未被真实 SSH 服务占用的端口，例如 `:2222`。
+- **HTTP 诱饵** 将 `baits.http.advertised_hosts` 中的 `localhost` 换成自己的域名，按 [nginx 示例](../deploy/nginx.conf.example) 配置 HTTPS 转发。
+- **SSH 诱饵** 填写 `baits.ssh.advertised_hosts`，将 `baits.ssh.listen` 设为未被真实 SSH 服务占用的端口，例如 `:2222`。
 - **管理接口** 保持本机访问。跨机器接入时使用[加密内网和来源白名单](config.md#跨机器管理)，不要把管理端口开放到公网。
 
 使用固定的运行目录。数据库可能包含诱饵值、请求详情和 SSH 主机私钥，请限制配置、令牌、数据库和备份的访问权限。升级前先停服并备份，参见[迁移说明](config.md#检查与迁移)。

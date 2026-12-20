@@ -38,7 +38,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{store: st, now: time.Date(2026, 10, 1, 8, 30, 12, 345_000_000, time.UTC)}
 	a := &Server{
 		Store: st, Health: health.New(), Token: token, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Surfaces: Surfaces{SSH: SSHSurface{Host: "203.0.113.10", Port: 22}, HTTP: HTTPSurface{BaseURLs: []string{"https://x.example"}}},
+		Surfaces: NewSurfaces([]string{"x.example", "2001:db8::10"}, []string{"203.0.113.10", "ssh.example"}, 2222),
 		Now:      func() time.Time { return e.now },
 	}
 	e.srv = httptest.NewServer(a.Handler())
@@ -95,6 +95,14 @@ func TestAuth(t *testing.T) {
 	}
 }
 
+func TestDisabledSurfaces(t *testing.T) {
+	s := NewSurfaces(nil, nil, 22)
+	if s.SSH.Host != "" || s.SSH.Port != 0 || s.SSH.Hosts == nil || len(s.SSH.Hosts) != 0 ||
+		s.HTTP.BaseURLs == nil || len(s.HTTP.BaseURLs) != 0 {
+		t.Fatalf("disabled surfaces: %#v", s)
+	}
+}
+
 func TestInfo(t *testing.T) {
 	e := newEnv(t)
 	code, body := e.do(t, "GET", "/api/v1/info", "", true)
@@ -105,8 +113,16 @@ func TestInfo(t *testing.T) {
 		t.Fatalf("instance_id: %v", body["instance_id"])
 	}
 	ssh := body["surfaces"].(map[string]any)["ssh"].(map[string]any)
-	if ssh["host"] != "203.0.113.10" || ssh["port"] != float64(22) {
+	if ssh["host"] != "203.0.113.10" || ssh["port"] != float64(2222) {
 		t.Fatalf("surfaces: %v", body["surfaces"])
+	}
+	hosts, ok := ssh["hosts"].([]any)
+	if !ok || len(hosts) != 2 || hosts[0] != ssh["host"] || hosts[1] != "ssh.example" {
+		t.Fatalf("ssh hosts: %v", ssh)
+	}
+	urls := body["surfaces"].(map[string]any)["http"].(map[string]any)["base_urls"].([]any)
+	if len(urls) != 2 || urls[0] != "https://x.example" || urls[1] != "https://[2001:db8::10]" {
+		t.Fatalf("http base URLs: %v", urls)
 	}
 	for _, k := range []string{"baits_total", "hits_total", "unmatched_ssh_attempts_today", "unmatched_http_requests_today", "suppressed_total"} {
 		if _, ok := body["counters"].(map[string]any)[k]; !ok {

@@ -1,8 +1,8 @@
 # nginx in front of honeyhit's HTTP bait. honeyhit listens on plain HTTP
-# (http_listen, default 127.0.0.1:8080); nginx terminates HTTPS.
+# (baits.http.listen, default 127.0.0.1:8080); nginx terminates HTTPS.
 #
 # Required: X-Real-IP / X-Real-Port, otherwise every hit is recorded as
-# coming from 127.0.0.1. The nginx host must be listed in trusted_proxies.
+# coming from 127.0.0.1. The nginx host must be listed in baits.http.real_ip_from.
 # Do not add X-Forwarded-For: the client's own value is passed through as-is
 # and recorded as evidence.
 

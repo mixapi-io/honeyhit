@@ -50,7 +50,7 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(cfg.DBPath)
+	st, err := store.Open(cfg.Database.Path)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
@@ -60,7 +60,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger.Info("honeyhit starting", "version", admin.Version, "instance_id", instanceID, "db_path", cfg.DBPath)
+	logger.Info("honeyhit starting", "version", admin.Version, "instance_id", instanceID, "db_path", cfg.Database.Path)
 
 	hl := health.New()
 	quietLog := log.New(io.Discard, "", 0) // scanners make protocol errors pure noise
@@ -86,15 +86,13 @@ func run(logger *slog.Logger) error {
 		return l
 	}
 
-	surfaces := admin.Surfaces{SSH: admin.SSHSurface{Host: cfg.PublicSSHHost}, HTTP: admin.HTTPSurface{BaseURLs: []string{}}}
+	web, ssh := cfg.Baits.HTTP, cfg.Baits.SSH
+	surfaces := admin.NewSurfaces(web.AdvertisedHosts, ssh.AdvertisedHosts, port(ssh.Listen))
 
 	// ---- HTTP bait (plain HTTP; nginx in front terminates HTTPS) ----
-	if len(cfg.PublicHosts) > 0 {
-		for _, h := range cfg.PublicHosts {
-			surfaces.HTTP.BaseURLs = append(surfaces.HTTP.BaseURLs, "https://"+h)
-		}
+	if len(web.AdvertisedHosts) > 0 {
 		baitSrv := &http.Server{
-			Handler:           &httpbait.Handler{Store: st, Logger: logger, TrustedProxies: cfg.Trusted},
+			Handler:           &httpbait.Handler{Store: st, Logger: logger, TrustedProxies: cfg.RealIPFrom},
 			ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout:       60 * time.Second,
 			WriteTimeout:      60 * time.Second,
@@ -102,34 +100,33 @@ func run(logger *slog.Logger) error {
 			MaxHeaderBytes:    64 << 10,
 			ErrorLog:          quietLog,
 		}
-		if l := listen("http", cfg.HTTPListen); l != nil {
+		if l := listen("http", web.Listen); l != nil {
 			serve("http", func() error { return baitSrv.Serve(l) })
 		}
 		shutdowns = append(shutdowns, baitSrv.Shutdown)
 	} else {
-		logger.Info("public_hosts empty: HTTP bait disabled")
+		logger.Info("baits.http.advertised_hosts empty: HTTP bait disabled")
 	}
 
 	// ---- SSH bait ----
-	if cfg.PublicSSHHost != "" {
-		surfaces.SSH.Port = port(cfg.SSHListen)
+	if len(ssh.AdvertisedHosts) > 0 {
 		keys, err := sshbait.LoadOrCreateHostKeys(ctx, st)
 		if err != nil {
 			return fmt.Errorf("ssh host keys: %w", err)
 		}
 		sshSrv := &sshbait.Server{Store: st, HostKeys: keys, Logger: logger}
-		if l := listen("ssh", cfg.SSHListen); l != nil {
+		if l := listen("ssh", ssh.Listen); l != nil {
 			serve("ssh", func() error { return sshSrv.Serve(l) })
 			shutdowns = append(shutdowns, func(context.Context) error { return l.Close() })
 		}
 	} else {
-		logger.Info("public_ssh_host empty: SSH bait disabled")
+		logger.Info("baits.ssh.advertised_hosts empty: SSH bait disabled")
 	}
 
 	// ---- admin ----
 	adminSrv := &http.Server{
 		Handler: (&admin.Server{
-			Store: st, Health: hl, Token: cfg.AdminToken, Surfaces: surfaces, Logger: logger,
+			Store: st, Health: hl, Token: cfg.Admin.Token, Surfaces: surfaces, Logger: logger,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -137,11 +134,11 @@ func run(logger *slog.Logger) error {
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          quietLog,
 	}
-	al, err := net.Listen("tcp", cfg.AdminListen)
+	al, err := net.Listen("tcp", cfg.Admin.Listen)
 	if err != nil {
 		return fmt.Errorf("admin listen: %w", err)
 	}
-	logger.Info("listening", "listener", "admin", "addr", cfg.AdminListen)
+	logger.Info("listening", "listener", "admin", "addr", cfg.Admin.Listen)
 	allowed := &admin.AllowListener{Listener: al, Allow: cfg.AdminAllow, Logger: logger}
 	// Plain HTTP: the admin port is meant to be reached only over a private
 	// network such as Tailscale, which already encrypts and authenticates peers.

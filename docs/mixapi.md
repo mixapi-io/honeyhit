@@ -49,6 +49,8 @@ sequenceDiagram
 | 两者都有 | 三种诱饵各一份，每份都有独立的 `bait_id` |
 | 两者都没有 | 停止本轮投放，不向上游发送检测请求 |
 
+配置多个 SSH 地址时，HoneyHit 将 `ssh.hosts` 的第一项作为 `ssh.host` 返回给使用单地址字段的客户端。
+
 ## 2. 先登记、记账，再请求上游
 
 1. **生成并登记。** MixAPI 在本地生成随机 `bait_id` 和诱饵值，通过 `POST /baits` 批量提交 `bait_id`、`kind`、`value`。HoneyHit 整批校验并保存。遇到超时或 5xx，若任务仍有效，MixAPI 用原批次重试一次。遇到 409 等 4xx 则停止投放。
