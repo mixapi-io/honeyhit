@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"honeyhit/internal/model"
 )
 
 func TestBusinessScope(t *testing.T) {
@@ -40,10 +42,25 @@ func TestBusinessScope(t *testing.T) {
 	call(token, "GET", "baits/b1", "", 404)
 	call(token, "GET", "baits/b1?namespace=merchant", "", 200)
 	call(secret, "GET", "baits/b1", "", 200)
+	call(secret, "POST", "baits/b1/reveal", "", 403)
 	call(secret, "GET", "namespaces", "", 403)
 	call(secret, "PUT", "settings/token", "{}", 403)
 	call(secret, "POST", "namespaces/renwang/token", "", 403)
 	call(secret, "GET", "hits?namespace=renwang", "", 403)
+	hit := &model.Hit{
+		BaitID: "b1", Kind: model.KindURLToken, Channel: model.ChannelHTTP,
+		ObservedAt: model.Time(e.now), SourceIP: "192.0.2.1", HTTP: &model.HTTPDetail{MatchedIn: "path"},
+	}
+	if ok, err := e.store.RecordHit(t.Context(), hit); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	call(secret, "GET", "baits/b1/hits?namespace=renwang", "", 403)
+	if rows := call(token, "GET", "baits/b1/hits", "", 200)["hits"].([]any); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	if rows := call(secret, "GET", "baits/b1/hits", "", 200)["hits"].([]any); len(rows) != 1 {
+		t.Fatal(rows)
+	}
 	if rows := call(token, "GET", "baits", "", 200)["baits"].([]any); len(rows) != 0 {
 		t.Fatal(rows)
 	}

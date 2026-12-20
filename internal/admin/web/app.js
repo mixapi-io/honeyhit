@@ -27,9 +27,9 @@ async function logout() {
   }
 }
 
-async function api(path, body, method = body ? "PUT" : "GET") {
+async function api(path, body, method = body ? "PUT" : "GET", signal) {
   const response = await fetch("/console/api/v1/" + path, {
-    method,
+    method, signal,
     headers: { "X-HoneyHit-Console": "1", "Content-Type": "application/json" },
     body: JSON.stringify(body),
     redirect: "error"
@@ -47,7 +47,7 @@ async function run(action, error = $("#problem")) {
   if (busy) return;
   busy = true;
   error.textContent = "";
-  const controls = document.querySelectorAll("button:enabled:not(#logout)");
+  const controls = document.querySelectorAll("#app button:enabled:not(#logout), #filters select:enabled");
   controls.forEach(b => b.disabled = true);
   try {
     await action();
@@ -121,25 +121,176 @@ async function loadSettings() {
   $("#access .error").textContent = "";
 }
 
+function dialogButton(className, text, label, open) {
+  const button = document.createElement("button");
+  button.className = className;
+  button.textContent = text;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-haspopup", "dialog");
+  button.onclick = open;
+  return button;
+}
+
 async function loadList(start) {
-  const params = new URLSearchParams({ limit, offset: start, namespace: $("#namespace").value, kind: $("#kind").value, q: $("#query").value.trim() });
+  const params = new URLSearchParams({
+    limit, offset: start, namespace: $("#namespace").value, kind: $("#kind").value,
+    has_hits: $("#has-hits").value, q: $("#query").value.trim()
+  });
   const data = await api("baits?" + params);
   offset = start;
   $("#rows").replaceChildren();
   for (const bait of data.baits) {
     const row = $("#rows").insertRow();
-    const values = [bait.bait_id, data.namespace, labels[bait.kind], dates.format(new Date(bait.created_at)),
-      bait.hit_count, bait.last_hit_at ? dates.format(new Date(bait.last_hit_at)) : "—"];
+    const id = dialogButton("bait-link", bait.bait_id, `查看诱饵 ${bait.bait_id} 的详情`,
+      () => showBait(data.namespace, bait));
+    const count = bait.hit_count > 0 ? dialogButton("hit-count", bait.hit_count,
+      `查看 ${bait.bait_id} 的 ${bait.hit_count} 次命中记录`, () => showHits(data.namespace, bait)) : "0";
+    const values = [id, data.namespace, labels[bait.kind], dates.format(new Date(bait.created_at)),
+      count, bait.last_hit_at ? dates.format(new Date(bait.last_hit_at)) : "—", bait.last_hit_ip || "—"];
     values.forEach((value, i) => {
       const cell = row.insertCell();
       cell.dataset.label = i === 0 ? "bait_id" : $("thead tr").cells[i].textContent;
-      cell.textContent = value;
+      cell.append(value);
     });
   }
   $("#empty").hidden = data.baits.length > 0;
-  $("#empty").textContent = params.get("q") || params.get("kind") ? "没有匹配的诱饵" : "暂无已登记的诱饵";
+  $("#empty").textContent = params.get("q") || params.get("kind") || params.get("has_hits") ? "没有匹配的诱饵" : "暂无已登记的诱饵";
   $("#page").textContent = "第 " + (1 + offset / limit) + " 页 · " + data.baits.length + " 条";
   $("#next").dataset.more = String(data.has_more);
+}
+
+function showBait(namespace, bait) {
+  const dialog = $("#bait-dialog"), toggle = $("#bait-toggle"), value = $("#bait-value");
+  const error = $("#bait-error");
+  $("#bait-id").textContent = bait.bait_id;
+  $("#bait-namespace").textContent = namespace;
+  $("#bait-kind").textContent = labels[bait.kind];
+  $("#bait-created").textContent = dates.format(new Date(bait.created_at));
+  $("#bait-count").textContent = bait.hit_count;
+  $("#bait-last").textContent = bait.last_hit_at ? dates.format(new Date(bait.last_hit_at)) : "—";
+  $("#bait-ip").textContent = bait.last_hit_ip || "—";
+  $("#bait-value-label").textContent = labels[bait.kind] + "（诱饵值）";
+
+  let request;
+  function hideValue() {
+    request?.abort();
+    request = null;
+    value.textContent = "••••••••";
+    toggle.textContent = "显示";
+    toggle.disabled = false;
+    error.textContent = "";
+  }
+  toggle.onclick = async () => {
+    if (request) return hideValue();
+    const controller = new AbortController();
+    request = controller;
+    error.textContent = "";
+    toggle.disabled = true;
+    toggle.textContent = "加载中…";
+    try {
+      const path = `baits/${encodeURIComponent(bait.bait_id)}/reveal?${new URLSearchParams({ namespace })}`;
+      const data = await api(path, undefined, "POST", controller.signal);
+      if (controller.signal.aborted || !dialog.open) return;
+      value.textContent = data.value;
+      toggle.textContent = "隐藏";
+      toggle.disabled = false;
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      hideValue();
+      error.textContent = e instanceof TypeError ? "无法加载诱饵值，请重试。" : e.message;
+    }
+  };
+  $("#bait-close").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    hideValue();
+    document.removeEventListener("visibilitychange", hideValue);
+  };
+  hideValue();
+  document.addEventListener("visibilitychange", hideValue);
+  dialog.showModal();
+}
+
+function hitRecord(hit) {
+  const record = $("#hit-record").content.firstElementChild.cloneNode(true);
+  const time = record.querySelector("time");
+  time.dateTime = hit.observed_at;
+  const observed = new Date(hit.observed_at);
+  time.textContent = dates.format(observed) + "." + String(observed.getMilliseconds()).padStart(3, "0");
+  const ip = hit.source_ip || "—";
+  const host = ip.includes(":") ? "[" + ip + "]" : ip;
+  record.querySelector(".hit-source").textContent = hit.source_port ? host + ":" + hit.source_port : ip;
+  record.querySelector(".hit-channel").textContent = hit.channel.toUpperCase();
+  const fields = record.querySelector("dl");
+  function add(label, value) {
+    if (value == null || value === "") return;
+    const name = document.createElement("dt"), detail = document.createElement("dd");
+    name.textContent = label;
+    detail.textContent = value;
+    fields.append(name, detail);
+  }
+  add("命中编号", hit.hit_id);
+  add("来源 IP", ip);
+  add("来源端口", hit.source_port || "—");
+  if (hit.ssh) {
+    add("用户名", hit.ssh.username);
+    add("客户端版本", hit.ssh.client_version);
+    add("连接内尝试", `第 ${hit.ssh.attempt_in_conn} 次`);
+  }
+  if (hit.http) {
+    const h = hit.http;
+    add("命中位置", h.matched_in);
+    add("请求方法", h.method);
+    add("主机", h.host);
+    add("路径", h.path);
+    add("查询参数", h.query);
+    add("User-Agent", h.user_agent);
+    add("请求头", Object.entries(h.headers || {}).map(([k, v]) => k + ": " + v).join("\n"));
+    if (h.method) add("正文大小", h.body_size + " 字节");
+    add("正文 SHA-256", h.body_sha256);
+    add("正文预览", h.body_preview);
+  }
+  return record;
+}
+
+function showHits(namespace, bait) {
+  const dialog = $("#hit-dialog"), list = $("#hit-list"), status = $("#hit-page");
+  const prev = $("#hit-prev"), next = $("#hit-next"), retry = $("#hit-retry");
+  const controller = new AbortController();
+  const cursors = [0];
+  $("#hit-bait").textContent = [namespace, labels[bait.kind], bait.bait_id].join(" · ");
+  $("#hit-close").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    controller.abort();
+    list.replaceChildren();
+  };
+  dialog.showModal();
+
+  async function load(index) {
+    prev.disabled = next.disabled = true;
+    retry.hidden = true;
+    $("#hit-error").textContent = "";
+    status.textContent = "正在加载…";
+    const params = new URLSearchParams({ namespace, limit, before: cursors[index] });
+    try {
+      const data = await api(`baits/${encodeURIComponent(bait.bait_id)}/hits?${params}`, undefined, "GET", controller.signal);
+      if (controller.signal.aborted) return;
+      list.replaceChildren(...data.hits.map(hitRecord));
+      list.scrollTop = 0;
+      status.textContent = data.hits.length ? `第 ${index + 1} 页 · ${data.hits.length} 条` : "暂无命中记录";
+      if (data.has_more) cursors[index + 1] = data.hits.at(-1).hit_id;
+      prev.disabled = index === 0;
+      next.disabled = !data.has_more;
+      prev.onclick = () => load(index - 1);
+      next.onclick = () => load(index + 1);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      status.textContent = "";
+      $("#hit-error").textContent = e instanceof TypeError ? "无法加载命中记录，请重试。" : e.message;
+      retry.hidden = false;
+      retry.onclick = () => load(index);
+    }
+  }
+  load(0);
 }
 
 async function refresh() {
@@ -186,6 +337,7 @@ $("#filters").onsubmit = event => {
   run(() => loadList(0));
 };
 $("#kind").onchange = () => run(() => loadList(0));
+$("#has-hits").onchange = () => run(() => loadList(0));
 $("#prev").onclick = () => run(() => loadList(offset - limit));
 $("#next").onclick = () => run(() => loadList(offset + limit));
 $("#access").onsubmit = event => {

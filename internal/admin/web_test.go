@@ -67,6 +67,29 @@ func TestConsoleLogin(t *testing.T) {
 	call("GET", "/api/v1/settings", "", "", "", 401)
 	call("GET", "/api/v1/info", "", token, "", 200)
 	call("PUT", "/console/api/v1/namespaces/merchant", `{"label":"商户"}`, "", "", 200)
+	const reveal = "/console/api/v1/baits/b_A/reveal"
+	const decoys = `{"baits":[
+		{"bait_id":"b_A","kind":"ssh_password","value":"demo-decoy-password"},
+		{"bait_id":"b_B","kind":"api_key","value":"demo-decoy-api-key-1234"},
+		{"bait_id":"b_C","kind":"url_token","value":"demo_decoy_link_01"}]}`
+	call("POST", "/console/api/v1/baits?namespace=merchant", decoys, "", "", 200)
+	call("POST", reveal, "", "", "", 404)
+	call("POST", reveal+"?namespace=merchant", "", "", "https://other.example", 403)
+	call("POST", "/api/v1/baits/b_A/reveal?namespace=merchant", "", token, "", 403)
+	for id, value := range map[string]string{
+		"b_A": "demo-decoy-password",
+		"b_B": "demo-decoy-api-key-1234",
+		"b_C": "demo_decoy_link_01",
+	} {
+		path := "/console/api/v1/baits/" + id
+		res := call("POST", path+"/reveal?namespace=merchant", "", "", "", 200)
+		if strings.TrimSpace(res.Body.String()) != `{"value":"`+value+`"}` || res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected reveal response for %s", id)
+		}
+		if strings.Contains(call("GET", path+"?namespace=merchant", "", "", "", 200).Body.String(), value) {
+			t.Fatalf("bait summary included value for %s", id)
+		}
+	}
 	const copyPath = "/console/api/v1/namespaces/merchant/token/copy"
 	issued := call("POST", "/console/api/v1/namespaces/merchant/token", "", "", "", 200)
 	if !strings.Contains(issued.Body.String(), "hhb_") {
@@ -81,6 +104,7 @@ func TestConsoleLogin(t *testing.T) {
 	call("GET", "/api/v1/info", "", token, "", 401)
 	call("GET", settings, "", "", "", 200)
 	call("POST", "/console/logout", "", "", "", 200)
+	call("POST", reveal+"?namespace=merchant", "", "", "", 401)
 	call("GET", settings, "", "", "", 401)
 	call("GET", "/console/", "", "", "", 303)
 	call("POST", copyPath, "", "", "", 401)

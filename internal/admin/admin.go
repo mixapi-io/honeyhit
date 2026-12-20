@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/baits", s.registerBaits)
 	mux.HandleFunc("GET /api/v1/baits", s.listBaits)
 	admin := http.NewServeMux()
+	admin.HandleFunc("POST /api/v1/baits/{bait_id}/reveal", s.revealBait)
 	admin.HandleFunc("GET /api/v1/namespaces", s.namespaces)
 	admin.HandleFunc("PUT /api/v1/namespaces/{id}", s.saveNamespace)
 	admin.HandleFunc("POST /api/v1/namespaces/{id}/token", s.namespaceToken)
@@ -101,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 		admin.HandleFunc("PUT /api/v1/settings/token", s.updateToken)
 	}
 	mux.HandleFunc("GET /api/v1/baits/{bait_id}", s.getBait)
+	mux.HandleFunc("GET /api/v1/baits/{bait_id}/hits", s.listBaitHits)
 	mux.HandleFunc("GET /api/v1/hits", s.listHits)
 	mux.HandleFunc("GET /api/v1/healthz", s.healthz)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -289,21 +291,54 @@ func (s *Server) getBait(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, baitSummaryOf(*b))
 }
 
+func (s *Server) revealBait(w http.ResponseWriter, r *http.Request) {
+	if !isConsole(r.Context()) {
+		writeError(w, http.StatusForbidden, "forbidden", "请登录管理后台查看诱饵值")
+		return
+	}
+	id := r.PathValue("bait_id")
+	if !model.ValidBaitID(id) {
+		writeError(w, http.StatusNotFound, "not_found", "诱饵不存在")
+		return
+	}
+	value, err := s.Store.BaitValue(r.Context(), id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "诱饵不存在")
+	case err != nil:
+		s.internal(w, "read bait value", err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"value": value})
+	}
+}
+
 type baitSummary struct {
 	BaitID    string      `json:"bait_id"`
 	Kind      string      `json:"kind"`
 	CreatedAt model.Time  `json:"created_at"`
 	HitCount  int64       `json:"hit_count"`
 	LastHitAt *model.Time `json:"last_hit_at"`
+	LastHitIP *string     `json:"last_hit_ip"`
 }
 
 func baitSummaryOf(b store.BaitInfo) baitSummary {
-	return baitSummary{b.BaitID, b.Kind, model.Time(b.CreatedAt), b.HitCount, (*model.Time)(b.LastHitAt)}
+	return baitSummary{b.BaitID, b.Kind, model.Time(b.CreatedAt), b.HitCount, (*model.Time)(b.LastHitAt), b.LastHitIP}
 }
 
 func (s *Server) listBaits(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	search, kind := q.Get("q"), q.Get("kind")
+	var hasHits *bool
+	switch q.Get("has_hits") {
+	case "true":
+		hasHits = new(true)
+	case "false":
+		hasHits = new(false)
+	case "":
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "has_hits must be true or false")
+		return
+	}
 	limit, errLimit := strconv.Atoi(cmp.Or(q.Get("limit"), "25"))
 	offset, errOffset := strconv.Atoi(cmp.Or(q.Get("offset"), "0"))
 	if errLimit != nil || limit < 1 || limit > maxLimit || errOffset != nil || offset < 0 ||
@@ -311,7 +346,7 @@ func (s *Server) listBaits(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请检查诱饵编号、类型和分页参数")
 		return
 	}
-	rows, more, err := s.Store.ListBaits(r.Context(), search, kind, limit, offset)
+	rows, more, err := s.Store.ListBaits(r.Context(), search, kind, hasHits, limit, offset)
 	if err != nil {
 		s.internal(w, "list baits", err)
 		return
@@ -321,6 +356,23 @@ func (s *Server) listBaits(w http.ResponseWriter, r *http.Request) {
 		out[i] = baitSummaryOf(b)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"namespace": store.NamespaceID(r.Context()), "baits": out, "has_more": more})
+}
+
+func (s *Server) listBaitHits(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("bait_id")
+	q := r.URL.Query()
+	before, errBefore := strconv.ParseInt(cmp.Or(q.Get("before"), "0"), 10, 64)
+	limit, errLimit := strconv.Atoi(cmp.Or(q.Get("limit"), "25"))
+	if !model.ValidBaitID(id) || errBefore != nil || before < 0 || errLimit != nil || limit < 1 || limit > maxLimit {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请检查诱饵编号和分页参数")
+		return
+	}
+	hits, more, err := s.Store.ListBaitHits(r.Context(), id, before, limit)
+	if err != nil {
+		s.internal(w, "list bait hits", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"namespace": store.NamespaceID(r.Context()), "hits": hits, "has_more": more})
 }
 
 func (s *Server) listHits(w http.ResponseWriter, r *http.Request) {

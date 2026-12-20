@@ -171,10 +171,12 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
 用于对账。响应 200：
 
 ```json
-{"bait_id": "b_01J9Z8K3QW7M5X2N4P6R8T0V1A", "kind": "ssh_password", "created_at": "2026-10-01T08:30:12.345Z", "hit_count": 2, "last_hit_at": "2026-10-04T19:02:44.120Z"}
+{"bait_id": "b_01J9Z8K3QW7M5X2N4P6R8T0V1A", "kind": "ssh_password", "created_at": "2026-10-01T08:30:12.345Z", "hit_count": 2, "last_hit_at": "2026-10-04T19:02:44.120Z", "last_hit_ip": "198.51.100.23"}
 ```
 
-响应中不回显 `value`。不存在时返回 404 `not_found`。
+`last_hit_ip` 是 `last_hit_at` 对应的来源 IP。若同一毫秒有多条命中，取其中 `hit_id` 最大的一条。尚未命中时，两个字段均为 `null`。
+
+响应中不回显 `value`。不存在时返回 404 `not_found`。仅登录管理后台后，可在诱饵详情中点击「显示」，通过 `POST /console/api/v1/baits/{bait_id}/reveal` 查看当前业务下这一条诱饵的登记值。管理和业务 Bearer 令牌均不能调用此接口。
 
 v1 不提供单个 `bait_id` 的删除或停用接口。停止 HTTP 或 SSH 服务会关闭相应监听端口，已登记的诱饵及历史命中仍保留在数据库中。
 
@@ -252,17 +254,25 @@ v1 不提供单个 `bait_id` 的删除或停用接口。停止 HTTP 或 SSH 服�
 | --- | --- |
 | `q` | 区分大小写的编号片段，最多 64 个 `[A-Za-z0-9_-]` 字符，省略时匹配所有编号 |
 | `kind` | `ssh_password`、`api_key` 或 `url_token`，省略时返回全部类型 |
+| `has_hits` | `true` 只返回命中过的诱饵，`false` 只返回未命中的诱饵，省略时不限。与编号、类型条件一起在分页前生效 |
 | `limit` | 每页 1 到 1000 条，默认 25 |
 | `offset` | 跳过的记录数，非负整数，默认 0。当 `has_more` 为真时，加上本页记录数查询下一页 |
 
 ```json
 {
   "baits": [
-    {"bait_id":"demo_01","kind":"url_token","created_at":"2026-10-01T08:00:00.000Z","hit_count":0,"last_hit_at":null}
+    {"bait_id":"demo_01","kind":"url_token","created_at":"2026-10-01T08:00:00.000Z","hit_count":0,"last_hit_at":null,"last_hit_ip":null}
   ],
   "has_more": false
 }
 ```
+
+#### 按诱饵查看命中记录
+
+`GET /baits/{bait_id}/hits?limit=25` 只返回当前业务下该诱饵的命中记录。响应包含 `namespace`、`hits` 和 `has_more`，单条记录字段与 §3.4 相同。按 `observed_at` 从新到旧排列，同一毫秒内按 `hit_id` 降序排列。没有匹配记录时 `hits` 为空数组。
+
+- `limit` 默认为 25，取值为 1 到 1000。
+- 首次请求省略 `before`。若 `has_more` 为真，将本页最后一条记录的 `hit_id` 作为下一页的 `before`，例如 `GET /baits/demo_01/hits?before=101&limit=25`。下一页不重复该条记录。
 
 ### 3.7 后台设置
 

@@ -86,11 +86,14 @@
             <select id="kind" aria-label="诱饵类型">
               <option value="">全部类型</option><option value="api_key">API Key</option><option value="url_token">URL 令牌</option><option value="ssh_password">SSH 密码</option>
             </select>
+            <select id="has-hits" aria-label="命中状态">
+              <option value="">全部状态</option><option value="true">命中过</option><option value="false">未命中</option>
+            </select>
             <button class="primary">查询</button>
           </form>
           <div class="scroll">
             <table>
-              <thead><tr><th>诱饵编号 <code>bait_id</code></th><th>业务</th><th>类型</th><th>登记时间</th><th>命中次数</th><th>最近命中</th></tr></thead>
+              <thead><tr><th>诱饵编号 <code>bait_id</code></th><th>业务</th><th>类型</th><th>登记时间</th><th>命中次数</th><th>最近命中</th><th>最近命中 IP</th></tr></thead>
               <tbody id="rows"></tbody>
             </table>
           </div>
@@ -118,6 +121,47 @@
       <footer id="version"></footer>
     </main>
   </div>
+  <dialog id="bait-dialog" class="panel" aria-labelledby="bait-title" aria-describedby="bait-id">
+    <div class="row dialog-heading">
+      <div><h2 id="bait-title">诱饵详情</h2><p id="bait-id"></p></div>
+      <button id="bait-close" autofocus>关闭</button>
+    </div>
+    <dl>
+      <dt>所属业务</dt><dd id="bait-namespace"></dd>
+      <dt>诱饵类型</dt><dd id="bait-kind"></dd>
+      <dt>登记时间</dt><dd id="bait-created"></dd>
+      <dt>命中次数</dt><dd id="bait-count"></dd>
+      <dt>最近命中</dt><dd id="bait-last"></dd>
+      <dt>最近命中 IP</dt><dd id="bait-ip"></dd>
+    </dl>
+    <div class="bait-secret">
+      <div class="row">
+        <span id="bait-value-label"></span>
+        <button id="bait-toggle" aria-controls="bait-value">显示</button>
+      </div>
+      <code id="bait-value" aria-labelledby="bait-value-label"></code>
+      <p id="bait-error" class="error" role="alert"></p>
+    </div>
+  </dialog>
+  <dialog id="hit-dialog" class="panel" aria-labelledby="hit-title" aria-describedby="hit-bait">
+    <div class="row dialog-heading">
+      <div><h2 id="hit-title">命中记录</h2><p id="hit-bait"></p></div>
+      <button id="hit-close" autofocus>关闭</button>
+    </div>
+    <div id="hit-list"></div>
+    <p id="hit-error" class="error" role="alert"></p>
+    <div class="row pager">
+      <span id="hit-page" role="status"></span>
+      <button id="hit-retry" hidden>重试</button>
+      <button id="hit-prev">上一页</button><button id="hit-next">下一页</button>
+    </div>
+  </dialog>
+  <template id="hit-record">
+    <details>
+      <summary><time></time><span class="hit-source"></span><span class="hit-channel"></span></summary>
+      <dl></dl>
+    </details>
+  </template>
   <template id="card">
     <form class="panel card">
       <div class="row"><h2><svg><use/></svg><span></span></h2><span class="badge"></span></div>

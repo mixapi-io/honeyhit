@@ -208,7 +208,7 @@ func TestGetBaitAndHits(t *testing.T) {
 		t.Fatal("register failed")
 	}
 	code, body := e.do(t, "GET", "/api/v1/baits/b_A", "", true)
-	if code != 200 || body["hit_count"] != float64(0) || body["last_hit_at"] != nil {
+	if ip, ok := body["last_hit_ip"]; code != 200 || body["hit_count"] != float64(0) || body["last_hit_at"] != nil || !ok || ip != nil {
 		t.Fatalf("get bait: %d %v", code, body)
 	}
 	if _, ok := body["value"]; ok {
@@ -251,7 +251,7 @@ func TestGetBaitAndHits(t *testing.T) {
 	}
 
 	code, body = e.do(t, "GET", "/api/v1/baits/b_A", "", true)
-	if body["hit_count"] != float64(3) || body["last_hit_at"] != "2026-10-01T08:30:14.345Z" {
+	if body["hit_count"] != float64(3) || body["last_hit_at"] != "2026-10-01T08:30:14.345Z" || body["last_hit_ip"] != "198.51.100.3" {
 		t.Fatalf("bait after hits: %v", body)
 	}
 
@@ -315,25 +315,98 @@ func TestListBaits(t *testing.T) {
 	if code, body := e.do(t, "POST", path, batch, true); code != 200 {
 		t.Fatal(code, body)
 	}
-	hit := &model.Hit{BaitID: "b_B", Kind: model.KindAPIKey, Channel: model.ChannelHTTP, ObservedAt: model.Time(e.now), HTTP: &model.HTTPDetail{}}
-	if ok, err := e.store.RecordHit(t.Context(), hit); err != nil || !ok {
-		t.Fatal(ok, err)
+	// The second hit wins the timestamp tie, even if an older hit arrives later.
+	for _, h := range []struct {
+		ip string
+		at time.Time
+	}{
+		{"192.0.2.1", e.now},
+		{"2001:db8::2", e.now},
+		{"192.0.2.3", e.now.Add(-time.Second)},
+	} {
+		hit := &model.Hit{
+			BaitID: "b_B", Kind: model.KindAPIKey, Channel: model.ChannelHTTP,
+			ObservedAt: model.Time(h.at), SourceIP: h.ip, HTTP: &model.HTTPDetail{},
+		}
+		if ok, err := e.store.RecordHit(t.Context(), hit); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
 	}
 	code, body := e.do(t, "GET", path+"?limit=1&offset=1", "", true)
 	if code != 200 || body["has_more"] != true {
 		t.Fatal(code, body)
 	}
 	b := body["baits"].([]any)[0].(map[string]any)
-	if _, ok := b["value"]; ok || b["bait_id"] != "b_B" || b["hit_count"] != float64(1) || b["last_hit_at"] != model.FormatTime(e.now) {
+	if _, ok := b["value"]; ok || b["bait_id"] != "b_B" || b["hit_count"] != float64(3) ||
+		b["last_hit_at"] != model.FormatTime(e.now) || b["last_hit_ip"] != "2001:db8::2" {
 		t.Fatal(b)
 	}
-	for q, want := range map[string]int{"kind=url_token": 1, "q=b_A": 1, "q=_": 3, "q=b_a": 0, "q=b_A&kind=api_key": 0, "offset=2": 1} {
+	for q, want := range map[string]int{
+		"kind=url_token": 1, "q=b_A": 1, "q=_": 3, "q=b_a": 0, "q=b_A&kind=api_key": 0, "offset=2": 1,
+		"has_hits=true&limit=1": 1, "has_hits=false": 2, "has_hits=false&offset=1": 1,
+		"has_hits=true&kind=url_token": 0, "has_hits=true&q=b_B": 1, "has_hits=false&q=b_B": 0,
+	} {
 		code, body = e.do(t, "GET", path+"?"+q, "", true)
 		if code != 200 || len(body["baits"].([]any)) != want || body["has_more"] != false {
 			t.Errorf("%s: %v", q, body)
 		}
 	}
-	for _, q := range []string{"limit=0", "limit=1001", "offset=-1", "kind=bad", "q=!"} {
+	for _, q := range []string{"limit=0", "limit=1001", "offset=-1", "kind=bad", "q=!", "has_hits=bad"} {
+		if code, _ := e.do(t, "GET", path+"?"+q, "", true); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+}
+
+func TestListBaitHits(t *testing.T) {
+	e := newEnv(t)
+	const path = "/api/v1/baits/b_B/hits"
+	if code, _ := e.do(t, "GET", path, "", false); code != 401 {
+		t.Fatal(code)
+	}
+	if code, body := e.do(t, "POST", "/api/v1/baits", batch, true); code != 200 {
+		t.Fatal(code, body)
+	}
+	if code, body := e.do(t, "GET", path, "", true); code != 200 || len(body["hits"].([]any)) != 0 || body["has_more"] != false {
+		t.Fatal(code, body)
+	}
+	record := func(h *model.Hit) {
+		t.Helper()
+		if ok, err := e.store.RecordHit(t.Context(), h); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	for i, ip := range []string{"192.0.2.1", "2001:db8::2", "192.0.2.3"} {
+		record(&model.Hit{
+			BaitID: "b_B", Kind: model.KindAPIKey, Channel: model.ChannelHTTP,
+			ObservedAt: model.Time(e.now.Add(-time.Duration(i/2) * time.Second)), SourceIP: ip, SourcePort: 1234,
+			HTTP: &model.HTTPDetail{Method: "GET", Path: "/example"},
+		})
+	}
+	record(&model.Hit{
+		BaitID: "b_A", Kind: model.KindSSHPassword, Channel: model.ChannelSSH,
+		ObservedAt: model.Time(e.now), SSH: &model.SSHDetail{Username: "test"},
+	})
+	code, body := e.do(t, "GET", path+"?limit=1", "", true)
+	hits := body["hits"].([]any)
+	if code != 200 || len(hits) != 1 || body["has_more"] != true {
+		t.Fatal(code, body)
+	}
+	first := hits[0].(map[string]any)
+	if first["source_ip"] != "2001:db8::2" || first["source_port"] != float64(1234) || first["http"].(map[string]any)["path"] != "/example" {
+		t.Fatal(first)
+	}
+	record(&model.Hit{
+		BaitID: "b_B", Kind: model.KindAPIKey, Channel: model.ChannelHTTP,
+		ObservedAt: model.Time(e.now.Add(time.Second)), SourceIP: "192.0.2.4", HTTP: &model.HTTPDetail{},
+	})
+	code, body = e.do(t, "GET", path+"?limit=2&before="+jsonNum(first["hit_id"].(float64)), "", true)
+	hits = body["hits"].([]any)
+	if code != 200 || body["has_more"] != false || len(hits) != 2 ||
+		hits[0].(map[string]any)["source_ip"] != "192.0.2.1" || hits[1].(map[string]any)["source_ip"] != "192.0.2.3" {
+		t.Fatal(code, body)
+	}
+	for _, q := range []string{"limit=0", "limit=1001", "before=-1", "before=bad"} {
 		if code, _ := e.do(t, "GET", path+"?"+q, "", true); code != 400 {
 			t.Errorf("%s: %d", q, code)
 		}

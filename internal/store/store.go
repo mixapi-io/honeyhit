@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS hits (
 	source_port INTEGER NOT NULL,
 	detail      TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS hits_bait_observed ON hits(bait_id, observed_at);
 CREATE TABLE IF NOT EXISTS bait_daily (
 	day     TEXT NOT NULL,
 	bait_id TEXT NOT NULL,
@@ -306,19 +307,40 @@ type BaitInfo struct {
 	CreatedAt time.Time
 	HitCount  int64
 	LastHitAt *time.Time
+	LastHitIP *string
 }
+
+// Match the displayed timestamp even when hits commit out of order.
+const selectBaitInfo = `SELECT bait_id, kind, created_at, hit_count, last_hit_at,
+	(SELECT h.source_ip FROM hits h
+	 WHERE h.bait_id = b.bait_id AND h.namespace = b.namespace AND h.observed_at = b.last_hit_at
+	 ORDER BY h.hit_id DESC LIMIT 1)
+	FROM baits b`
 
 func (s *Store) GetBait(ctx context.Context, baitID string) (*BaitInfo, error) {
 	return scanBait(s.db.QueryRowContext(ctx,
-		`SELECT bait_id, kind, created_at, hit_count, last_hit_at FROM baits WHERE bait_id = ? AND namespace = ?`, baitID, NamespaceID(ctx)))
+		selectBaitInfo+` WHERE bait_id = ? AND namespace = ?`, baitID, NamespaceID(ctx)))
+}
+
+// BaitValue reads one registered decoy for explicit display in the console.
+func (s *Store) BaitValue(ctx context.Context, baitID string) (string, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM baits WHERE namespace = ? AND bait_id = ?`,
+		NamespaceID(ctx), baitID).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return value, err
 }
 
 // ListBaits omits values even at the SQL boundary. instr treats underscores
 // in a bait_id as literal characters and preserves case.
-func (s *Store) ListBaits(ctx context.Context, search, kind string, limit, offset int) ([]BaitInfo, bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT bait_id,kind,created_at,hit_count,last_hit_at FROM baits
+func (s *Store) ListBaits(ctx context.Context, search, kind string, hasHits *bool, limit, offset int) ([]BaitInfo, bool, error) {
+	rows, err := s.db.QueryContext(ctx, selectBaitInfo+`
 		WHERE namespace = ? AND (? = '' OR instr(bait_id, ?) > 0) AND (? = '' OR kind = ?)
-		ORDER BY created_at DESC, bait_id LIMIT ? OFFSET ?`, NamespaceID(ctx), search, search, kind, kind, limit+1, offset)
+			AND (? IS NULL OR (hit_count > 0) = ?)
+		ORDER BY created_at DESC, bait_id LIMIT ? OFFSET ?`,
+		NamespaceID(ctx), search, search, kind, kind, hasHits, hasHits, limit+1, offset)
 	if err != nil {
 		return nil, false, err
 	}
@@ -341,7 +363,7 @@ func scanBait(row interface{ Scan(...any) error }) (*BaitInfo, error) {
 	var b BaitInfo
 	var createdMs int64
 	var lastMs sql.NullInt64
-	err := row.Scan(&b.BaitID, &b.Kind, &createdMs, &b.HitCount, &lastMs)
+	err := row.Scan(&b.BaitID, &b.Kind, &createdMs, &b.HitCount, &lastMs, &b.LastHitIP)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -461,16 +483,33 @@ func (s *Store) sweepRecent(now time.Time) {
 	}
 }
 
+const selectHits = `SELECT hit_id, bait_id, kind, channel, observed_at, source_ip, source_port, detail
+	FROM hits WHERE namespace = ?`
+
 // ListHits returns up to limit hits with hit_id > after, in hit_id order.
-func (s *Store) ListHits(ctx context.Context, after int64, limit int) (hits []model.Hit, hasMore bool, err error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT hit_id, bait_id, kind, channel, observed_at, source_ip, source_port, detail
-		 FROM hits WHERE namespace=? AND hit_id > ? ORDER BY hit_id LIMIT ?`, NamespaceID(ctx), after, limit+1)
+func (s *Store) ListHits(ctx context.Context, after int64, limit int) ([]model.Hit, bool, error) {
+	return s.queryHits(ctx, limit, selectHits+` AND hit_id > ? ORDER BY hit_id`, NamespaceID(ctx), after)
+}
+
+// ListBaitHits pages backwards by observation time, breaking ties by hit ID.
+func (s *Store) ListBaitHits(ctx context.Context, baitID string, before int64, limit int) ([]model.Hit, bool, error) {
+	query := selectHits + ` AND bait_id = ?`
+	args := []any{NamespaceID(ctx), baitID}
+	if before != 0 {
+		query += ` AND (observed_at, hit_id) < (
+			SELECT observed_at, hit_id FROM hits WHERE namespace = ? AND bait_id = ? AND hit_id = ?)`
+		args = append(args, NamespaceID(ctx), baitID, before)
+	}
+	return s.queryHits(ctx, limit, query+` ORDER BY observed_at DESC, hit_id DESC`, args...)
+}
+
+func (s *Store) queryHits(ctx context.Context, limit int, query string, args ...any) ([]model.Hit, bool, error) {
+	rows, err := s.db.QueryContext(ctx, query+` LIMIT ?`, append(args, limit+1)...)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
-	hits = []model.Hit{}
+	hits := []model.Hit{}
 	for rows.Next() {
 		var h model.Hit
 		var obsMs int64
