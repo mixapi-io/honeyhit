@@ -1,0 +1,321 @@
+// Package admin implements the management API under /api/v1 (docs/api.md §3).
+package admin
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	"honeyhit/internal/health"
+	"honeyhit/internal/model"
+	"honeyhit/internal/store"
+)
+
+// Version is reported by /info; release builds override it with
+// -ldflags "-X honeyhit/internal/admin.Version=<tag>".
+var Version = "1.0.0"
+
+const (
+	maxBatch      = 100
+	maxBodyBytes  = 1 << 20
+	defaultLimit  = 500
+	maxLimit      = 1000
+	healthTimeout = 3 * time.Second
+)
+
+// Surfaces is what /info reports as the public bait surfaces.
+type Surfaces struct {
+	SSH  SSHSurface  `json:"ssh"`
+	HTTP HTTPSurface `json:"http"`
+}
+
+type SSHSurface struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+type HTTPSurface struct {
+	BaseURLs []string `json:"base_urls"`
+}
+
+type Server struct {
+	Store    *store.Store
+	Health   *health.Status
+	Token    string
+	Surfaces Surfaces
+	Logger   *slog.Logger
+	Now      func() time.Time
+}
+
+// Handler returns the HTTP handler for the admin API.
+func (s *Server) Handler() http.Handler {
+	if s.Now == nil {
+		s.Now = time.Now
+	}
+	tokenSum := sha256.Sum256([]byte(s.Token))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/info", s.info)
+	mux.HandleFunc("POST /api/v1/baits", s.registerBaits)
+	mux.HandleFunc("GET /api/v1/baits/{bait_id}", s.getBait)
+	mux.HandleFunc("GET /api/v1/hits", s.listHits)
+	mux.HandleFunc("GET /api/v1/healthz", s.healthz)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
+	})
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/healthz" && !authorized(r, tokenSum) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing bearer token")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// authorized compares SHA-256 digests in constant time so neither the
+// content nor the length of the token leaks through timing.
+func authorized(r *http.Request, tokenSum [32]byte) bool {
+	auth := r.Header.Get("Authorization")
+	const prefix = "bearer "
+	if len(auth) < len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
+		return false
+	}
+	got := sha256.Sum256([]byte(strings.TrimSpace(auth[len(prefix):])))
+	return subtle.ConstantTimeCompare(got[:], tokenSum[:]) == 1
+}
+
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	now := s.Now()
+	id, err := s.Store.InstanceID(ctx)
+	if err != nil {
+		s.internal(w, "instance_id", err)
+		return
+	}
+	counters, err := s.Store.Counters(ctx, now)
+	if err != nil {
+		s.internal(w, "counters", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"service":     "honeyhit",
+		"version":     Version,
+		"instance_id": id,
+		"now":         model.FormatTime(now),
+		"surfaces":    s.Surfaces,
+		"counters":    counters,
+	})
+}
+
+type baitReq struct {
+	BaitID *string `json:"bait_id"`
+	Kind   *string `json:"kind"`
+	Value  *string `json:"value"`
+}
+
+type baitResp struct {
+	BaitID    string     `json:"bait_id"`
+	Kind      string     `json:"kind"`
+	Created   bool       `json:"created"`
+	CreatedAt model.Time `json:"created_at"`
+}
+
+func (s *Server) registerBaits(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Baits []baitReq `json:"baits"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "malformed JSON body")
+		return
+	}
+	if len(req.Baits) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "baits must be a non-empty array")
+		return
+	}
+	if len(req.Baits) > maxBatch {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_many_items", "at most 100 baits per request")
+		return
+	}
+
+	in := make([]store.BaitInput, 0, len(req.Baits))
+	byID := make(map[string]store.BaitInput)
+	byValue := make(map[[2]string]string)
+	for i, b := range req.Baits {
+		switch {
+		case b.BaitID == nil || b.Kind == nil || b.Value == nil:
+			writeError(w, http.StatusBadRequest, "invalid_request", "baits["+strconv.Itoa(i)+"]: bait_id, kind and value are required")
+			return
+		case !model.ValidBaitID(*b.BaitID):
+			writeError(w, http.StatusBadRequest, "invalid_request", "baits["+strconv.Itoa(i)+"]: invalid bait_id")
+			return
+		case !model.ValidKind(*b.Kind):
+			writeError(w, http.StatusBadRequest, "invalid_request", "baits["+strconv.Itoa(i)+"]: unknown kind")
+			return
+		case !model.ValidValue(*b.Kind, *b.Value):
+			writeError(w, http.StatusBadRequest, "invalid_request", "baits["+strconv.Itoa(i)+"]: value does not match format for kind "+*b.Kind)
+			return
+		}
+		bi := store.BaitInput{BaitID: *b.BaitID, Kind: *b.Kind, Value: *b.Value}
+		// Collisions inside the batch are conflicts too.
+		if prev, ok := byID[bi.BaitID]; ok && prev != bi {
+			writeError(w, http.StatusConflict, "bait_conflict", "bait_id "+bi.BaitID+" appears twice with different content")
+			return
+		}
+		vk := [2]string{bi.Kind, bi.Value}
+		if prev, ok := byValue[vk]; ok && prev != bi.BaitID {
+			writeError(w, http.StatusConflict, "bait_conflict", "bait_id "+bi.BaitID+" duplicates the value of "+prev)
+			return
+		}
+		byID[bi.BaitID], byValue[vk] = bi, bi.BaitID
+		in = append(in, bi)
+	}
+
+	res, err := s.Store.RegisterBaits(r.Context(), in, s.Now())
+	var conflict *store.ConflictError
+	if errors.As(err, &conflict) {
+		writeError(w, http.StatusConflict, "bait_conflict", conflict.Msg)
+		return
+	}
+	if err != nil {
+		s.internal(w, "register baits", err)
+		return
+	}
+	out := make([]baitResp, len(res))
+	for i, b := range res {
+		out[i] = baitResp{BaitID: b.BaitID, Kind: b.Kind, Created: b.Created, CreatedAt: model.Time(b.CreatedAt)}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"baits": out})
+}
+
+func (s *Server) getBait(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("bait_id")
+	if !model.ValidBaitID(id) {
+		writeError(w, http.StatusNotFound, "not_found", "bait not found")
+		return
+	}
+	b, err := s.Store.GetBait(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "bait not found")
+		return
+	}
+	if err != nil {
+		s.internal(w, "get bait", err)
+		return
+	}
+	resp := struct {
+		BaitID    string      `json:"bait_id"`
+		Kind      string      `json:"kind"`
+		CreatedAt model.Time  `json:"created_at"`
+		HitCount  int64       `json:"hit_count"`
+		LastHitAt *model.Time `json:"last_hit_at"`
+	}{BaitID: b.BaitID, Kind: b.Kind, CreatedAt: model.Time(b.CreatedAt), HitCount: b.HitCount}
+	if b.LastHitAt != nil {
+		t := model.Time(*b.LastHitAt)
+		resp.LastHitAt = &t
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) listHits(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	after := int64(0)
+	if v := q.Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after must be a non-negative integer")
+			return
+		}
+		after = n
+	}
+	limit := defaultLimit
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxLimit {
+			writeError(w, http.StatusBadRequest, "invalid_request", "limit must be an integer in 1..1000")
+			return
+		}
+		limit = n
+	}
+	hits, hasMore, err := s.Store.ListHits(r.Context(), after, limit)
+	if err != nil {
+		s.internal(w, "list hits", err)
+		return
+	}
+	next := after
+	if len(hits) > 0 {
+		next = hits[len(hits)-1].HitID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hits": hits, "next_after": next, "has_more": hasMore})
+}
+
+func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
+	problems := s.Health.Problems()
+	ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
+	defer cancel()
+	if err := s.Store.ProbeWrite(ctx); err != nil {
+		problems = append(problems, "sqlite: "+err.Error())
+	}
+	if len(problems) > 0 {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "problems": problems})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) internal(w http.ResponseWriter, what string, err error) {
+	s.Logger.Error("admin: internal error", "op", what, "err", err)
+	writeError(w, http.StatusInternalServerError, "internal", "internal error, retry later")
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+// AllowListener closes, before any TLS or HTTP bytes are exchanged, every
+// connection whose source address is outside the allowed prefixes.
+type AllowListener struct {
+	net.Listener
+	Allow  []netip.Prefix
+	Logger *slog.Logger
+}
+
+func (l *AllowListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil && l.allowed(ap.Addr().Unmap()) {
+			return c, nil
+		}
+		if l.Logger != nil {
+			l.Logger.Warn("admin: rejected connection from non-allowlisted address", "remote", c.RemoteAddr().String())
+		}
+		c.Close()
+	}
+}
+
+func (l *AllowListener) allowed(a netip.Addr) bool {
+	for _, p := range l.Allow {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}

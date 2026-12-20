@@ -1,0 +1,435 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 960 462" width="960" height="462" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">情景示例：问题中转站私存并使用了诱饵密码</title>
+  <desc id="desc">MixAPI 仁王盾随机生成虚构的 root 密码。HoneyHit 确认该密码未登记过并完成登记后，MixAPI 才把它放入模型请求。示例中的问题中转站查看请求，发现并私存服务器密码，次日尝试登录。HoneyHit 按登录密码匹配诱饵并记录命中，MixAPI 拉取记录后，仁王盾根据诱饵编号锁定渠道，按策略将其下架。</desc>
+  <defs>
+    <linearGradient id="sky">
+      <stop stop-color="#d6f3ff"/><stop offset=".44" stop-color="#fff4f5"/>
+      <stop offset=".6" stop-color="#fff5f1"/><stop offset="1" stop-color="#ffebbd"/>
+    </linearGradient>
+    <linearGradient id="jacket" x2=".25" y2="1">
+      <stop stop-color="#87ffed"/><stop offset="1" stop-color="#30bfdb"/>
+    </linearGradient>
+    <linearGradient id="honey" x2=".25" y2="1">
+      <stop stop-color="#fff293"/><stop offset=".5" stop-color="#ffd44b"/><stop offset="1" stop-color="#ffa332"/>
+    </linearGradient>
+    <pattern width="19" height="19" id="dots" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="1.35" fill="#627a95" opacity=".12"/>
+    </pattern>
+    <clipPath id="frame"><rect width="960" height="462" rx="26"/></clipPath>
+    <path id="star" d="M0-13Q2-2 11 0Q2 2 0 13Q-2 2-11 0Q-2-2 0-13Z"/>
+    <g id="eye">
+      <ellipse rx="8.2" ry="12.5" fill="#292941"/>
+      <ellipse cy="7" rx="5" ry="3.3" fill="#65698e"/>
+      <circle cx="-2.4" cy="-5" r="3.6" fill="white"/>
+    </g>
+    <g id="packet" class="ink" stroke-width="3">
+      <rect x="-19" y="-14" width="38" height="28" rx="6" fill="#fcffff"/>
+      <path d="M-17-9-3 1Q0 3 3 1L17-9" fill="#80ecde"/>
+    </g>
+    <g id="key" class="ink" stroke-width="3">
+      <path fill="url(#honey)" fill-rule="evenodd" d="M0-5a13 13 0 1 0 0 10h8v6h7V5h5v4h6V-5ZM-17 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0"/>
+    </g>
+    <g id="page" class="ink" stroke-width="3">
+      <rect x="-15" y="-18" width="30" height="36" rx="5" fill="#fff"/>
+      <path d="M-8-9H8M-8-2H4" stroke="#7b829a"/>
+      <path d="M-6 7-1 11 8 4" stroke="#127e80"/>
+    </g>
+    <g id="arrow" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-67 0H65" stroke-dasharray="5 8"/>
+      <path d="M52-9 67 0 52 9" stroke-width="5"/>
+    </g>
+    <g id="longArrow" fill="none" stroke="#428da1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-262 0H260" stroke-width="3" stroke-dasharray="4 8"/>
+      <circle cx="-262" r="4" fill="#428da1"/>
+      <path d="M248-8 262 0 248 8" stroke-width="4"/>
+    </g>
+    <g id="wing" class="ink" stroke-width="3.5">
+      <path d="M0 3C-6-44 32-71 46-47C60-23 24-6 0 3Z" fill="#fff" stroke="#526388"/>
+      <path d="M3 4C28-19 51-9 44 7C39 21 18 18 3 4Z" fill="#d2f3ff" stroke="#526388"/>
+      <path d="M9-6 32-33" fill="none" stroke="#b9dff2"/>
+    </g>
+  </defs>
+  <style>
+    text { font-family: "Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; fill:#27314e; text-anchor:middle }
+    .ink { stroke:#29314d; stroke-linecap:round; stroke-linejoin:round }
+    .name { font-size:27px; font-weight:800 }
+    .label { font-size:23px; font-weight:700 }
+    .blue { fill:#146682 }
+    .red { fill:#ab3343 }
+    .caption { font-size:24px; font-weight:600; fill:#fff; text-anchor:start }
+    .pop, .moving, .step { opacity:0 }
+    .overview { opacity:1 }
+    /* Seven 3-second scenes. The final scene illustrates an enabled delisting policy. */
+    @media (prefers-reduced-motion:no-preference) {
+      .overview { opacity:0 }
+      .cycle { animation:var(--action) 21s ease-in-out infinite }
+      .step { animation:caption 21s var(--offset) linear infinite }
+      .glide { animation:float 3s ease-in-out infinite }
+      .blink { animation:blink 5s ease-in-out infinite }
+      .flutter { animation:flutter .55s ease-in-out alternate infinite }
+      .twinkle { animation:twinkle 2s ease-in-out alternate infinite }
+      @keyframes float { 50% { transform:translateY(-8px) } }
+      @keyframes blink { 0%,46%,50%,100% { transform:scaleY(1) } 48% { transform:scaleY(.08) } }
+      @keyframes flutter { to { transform:rotate(16deg) } }
+      @keyframes twinkle { to { transform:scale(.62) rotate(12deg); opacity:.56 } }
+      @keyframes caption { 0%,14.28% {opacity:1} 14.285714%,100% {opacity:0} }
+      @keyframes register {
+        0%,1% {opacity:0;transform:translateX(-66px)}
+        2%,6% {opacity:1}
+        7%,100% {opacity:0;transform:translateX(66px)}
+      }
+      @keyframes confirmed {
+        0%,7% {opacity:0;transform:scale(.8)}
+        8% {opacity:1;transform:scale(1.035)}
+        9%,100% {opacity:1;transform:scale(1)}
+      }
+      @keyframes request {
+        0%,14% {opacity:0;transform:translateX(-62px)}
+        15%,18% {opacity:1}
+        19%,100% {opacity:0;transform:translateX(62px)}
+      }
+      @keyframes registerLine {
+        0%,16% {opacity:1}
+        17%,100% {opacity:0}
+      }
+      @keyframes inspect {
+        0%,18%,29%,100% {opacity:0;transform:scale(.75)}
+        19%,28% {opacity:1;transform:scale(1)}
+      }
+      @keyframes read {
+        0%,18% {opacity:0;transform:translate(-105px,-52px) scale(.35)}
+        20%,28% {opacity:1;transform:scale(1)}
+        30%,100% {opacity:0;transform:scale(.2)}
+      }
+      @keyframes scan {
+        0%,20% {transform:translate(-34px,-11px)}
+        23% {transform:translate(31px,-11px)}
+        25% {transform:translate(-14px,9px)}
+        28%,100% {transform:translate(32px,9px)}
+      }
+      @keyframes glance {
+        0%,18%,31%,100% {transform:translate(0,0)}
+        20%,25% {transform:translate(-9px,3px)}
+        23%,28% {transform:translate(1px,3px)}
+      }
+      @keyframes stash {
+        0%,28%,55%,100% {opacity:0;transform:scale(.35)}
+        30%,48% {opacity:1;transform:scale(1.15)}
+        34% {transform:scale(1)}
+        39%,45% {opacity:1;transform:translateY(14px) scale(.5)}
+        52% {opacity:1;transform:translate(20px,-6px) rotate(-16deg)}
+      }
+      @keyframes save {
+        0%,29%,42.8%,100% {opacity:0;transform:scale(.8)}
+        30%,42% {opacity:1;transform:scale(1)}
+      }
+      @keyframes mischief {
+        0%,42.8%,56%,100% {opacity:0;transform:scale(.8)}
+        44%,55% {opacity:1;transform:scale(1)}
+      }
+      @keyframes login {
+        0%,53% {opacity:0;transform:translateX(-60px)}
+        54%,58% {opacity:1}
+        59%,100% {opacity:0;transform:translateX(60px)}
+      }
+      @keyframes alert {
+        0%,58%,76%,100% {opacity:0;transform:scale(.86)}
+        59% {opacity:1;transform:scale(1.015)}
+        60%,75% {opacity:1;transform:scale(1)}
+      }
+      @keyframes events {
+        0%,72% {opacity:0;transform:translateX(256px)}
+        73%,83% {opacity:1}
+        85%,100% {opacity:0;transform:translateX(-256px)}
+      }
+      @keyframes tail {
+        0%,26%,54%,100% {transform:rotate(0)}
+        32%,38%,49% {transform:rotate(-13deg)}
+        35%,45% {transform:rotate(6deg)}
+      }
+      @keyframes gotcha {
+        0%,85%,100% {opacity:0;transform:scale(.65)}
+        87% {opacity:1;transform:scale(1.1)}
+        89%,97% {opacity:1;transform:scale(1)}
+      }
+      @keyframes smug {
+        0%,87%,100% {opacity:1}
+        88%,99% {opacity:0}
+      }
+      @keyframes surprised {
+        0%,87%,100% {opacity:0}
+        88%,99% {opacity:1}
+      }
+      @keyframes delist {
+        0%,86% {opacity:0;transform:translate(-287px,0) rotate(-24deg) scale(.2)}
+        88% {opacity:1}
+        90% {transform:translate(0,0) rotate(-9deg) scale(1.2)}
+        92% {transform:rotate(-9deg) scale(.94)}
+        94%,98% {opacity:1;transform:rotate(-9deg) scale(1)}
+        100% {opacity:0;transform:rotate(-9deg) scale(1)}
+      }
+      @keyframes progress { from {transform:scaleX(0)} to {transform:scaleX(1)} }
+    }
+  </style>
+  <g clip-path="url(#frame)">
+    <rect width="960" height="462" fill="url(#sky)"/>
+    <rect width="960" height="382" fill="url(#dots)"/>
+    <path d="M0 33Q48 5 71 47Q120 42 125 80H0ZM960 112Q930 87 909 99Q867 49 845 107Q817 106 808 125H960Z" fill="white" opacity=".64"/>
+    <path transform="translate(0 31)" d="M0 270Q72 214 157 253T332 303Q420 341 540 313T790 260Q900 212 960 248V350H0Z" fill="#fff" opacity=".58"/>
+    <rect y="382" width="960" height="80" fill="#25314f"/>
+    <path d="M0 382H960" stroke="#52637e" stroke-width="4"/>
+    <path d="M0 382H960" stroke="#ffca58" stroke-width="4" class="cycle" style="--action:progress;animation-timing-function:linear"/>
+  </g>
+
+  <!-- MixAPI: a white kitten in a turquoise cape carrying a shield. -->
+  <ellipse cx="127" cy="273" rx="81" ry="10" fill="#659ab5" opacity=".23"/>
+  <g transform="translate(125 167)">
+    <g class="ink" stroke-width="4.3">
+      <path d="M-36 86Q-83 104-96 63C-106 35-123 51-113 74Q-97 118-40 99" fill="#fff9ec"/>
+      <path d="M-32 18Q-55 48-85 67Q-62 94-18 83Z" fill="#377ebc"/>
+      <path d="M-38 68Q-56 100-38 105Q-19 110-13 82M18 75Q12 110 38 105Q56 105 38 66" fill="#f9f7f2"/>
+      <path d="M-37 24Q-62 63-42 87Q-3 104 40 87Q57 66 39 26Z" fill="url(#jacket)"/>
+      <path d="M-74-30L-72-78Q-72-99-55-91L-20-70Q0-75 23-69L55-91Q73-101 74-80L77-29Q98 12 56 33Q8 48-45 37Q-97 30-74-30Z" fill="#fffdf7"/>
+      <path d="M-62-64L-61-81-46-72ZM47-72 63-81 64-64Z" fill="#ffb4b4" stroke="none"/>
+      <path d="M-25-69Q-24-52-15-53L-10-72M-4-72Q-2-51 6-55L11-72" fill="#9de7ed" stroke="none"/>
+      <path d="M-74-37Q-83-2-54 16Q-6 43 55 20Q78 9 80-13Q90 20 50 32Q4 45-48 34Q-96 23-74-37" fill="#dae8f2" stroke="none"/>
+      <path d="M-79-25Q-79-74-20-74H24Q79-74 80-25" fill="none" stroke-width="8"/>
+      <rect x="-90" y="-37" width="23" height="49" rx="11" fill="url(#jacket)"/>
+      <rect x="69" y="-37" width="23" height="49" rx="11" fill="url(#jacket)"/>
+      <path d="M84 5Q80 26 47 24" fill="none"/>
+      <rect x="31" y="19" width="20" height="9" rx="4.5" fill="#40567b" stroke-width="3"/>
+      <path d="M-10 2q5 11 12 2q6 9 12-1" fill="none" stroke-width="3.5"/>
+      <path d="M-47 37Q-23 54 20 43L-5 68Q-44 64-47 37Z" fill="#4b89df"/>
+      <path d="M-39 39Q-79 51-53 72Q-38 79-28 52" fill="#fffdf7"/>
+      <path d="M5 52 38 40 71 52Q71 91 38 105Q6 93 5 52Z" fill="#61f5d3"/>
+      <path d="M14 59 38 50 62 59Q59 83 38 95Q17 84 14 59Z" fill="#30609a" stroke="none"/>
+      <path d="M25 78V63L38 76 50 63V78" fill="none" stroke="#f5ffff" stroke-width="5"/>
+      <ellipse cx="69" cy="66" rx="11" ry="14" fill="#fffdf7"/>
+    </g>
+    <g fill="#ffacae"><ellipse cx="-42" cy="3" rx="11" ry="5.5"/><ellipse cx="47" cy="2" rx="11" ry="5.5"/></g>
+    <g transform="translate(2 -12)"><g class="blink"><use xlink:href="#eye" x="-29"/><use xlink:href="#eye" x="29"/></g></g>
+  </g>
+
+  <!-- HoneyHit: a hovering honeybee with a notebook. -->
+  <ellipse cx="832" cy="273" rx="70" ry="9" fill="#dea453" opacity=".25"/>
+  <g transform="translate(834 168)">
+    <g class="glide">
+      <g transform="translate(48 50)"><g class="flutter"><use xlink:href="#wing"/></g></g>
+      <g transform="translate(-48 50) scale(-1 1)"><g class="flutter"><use xlink:href="#wing"/></g></g>
+      <g class="ink" stroke-width="4.3">
+        <path d="M-12 94 0 111 12 94" fill="#443c4a"/>
+        <ellipse cy="58" rx="48" ry="42" fill="url(#honey)"/>
+        <path d="M-47 51Q0 70 47 51L46 65Q0 81-46 65ZM-39 79Q0 91 39 79Q0 117-39 79" fill="#483949" stroke-width="2"/>
+        <path d="M-29-61Q-32-88-55-94M26-62Q31-88 51-91" fill="none" stroke-width="5"/>
+        <circle cx="-56" cy="-94" r="8" fill="#ffba3c"/><circle cx="52" cy="-92" r="8" fill="#ffba3c"/>
+        <path d="M-80-12Q-79-78-2-78Q73-78 79-13Q85 41 11 47Q-87 51-80-12Z" fill="url(#honey)"/>
+        <path d="M-65-37Q-75-8-64 15L-77 6Q-83-12-74-37ZM64-38Q73-7 64 16L78 5Q82-15 72-38Z" fill="#60414b" stroke-width="2"/>
+        <path d="M-62-5C-59-43-32-48-5-39Q24-51 46-30Q66-14 57 12Q50 39-5 38Q-68 36-62-5Z" fill="#fff4d9" stroke-width="3.6"/>
+        <path d="M-13 4Q-4 26 6 4Z" fill="#fb8392" stroke-width="3"/>
+        <path d="M-13-59-6-70H8L15-59 8-48H-6Z" stroke-width="3" fill="#fff4b8"/>
+        <path d="M-32-62Q-46-58-52-48" stroke="#fff5ac" stroke-width="6" fill="none"/>
+        <g transform="translate(-33 69) rotate(-12)">
+          <rect x="-26" y="-32" width="52" height="63" rx="7" fill="#fa9462"/>
+          <rect x="-20" y="-26" width="40" height="51" rx="4" fill="#fffef0" stroke="none"/>
+          <rect x="-12" y="-36" width="24" height="12" rx="4" fill="#97e9de" stroke-width="3"/>
+          <path d="M-12-10H11M-12-1H6" stroke="#a9afbc" stroke-width="3"/>
+          <path d="M-8 12-2 17 10 6" stroke="#19a98c" fill="none"/>
+        </g>
+        <ellipse cx="-60" cy="63" rx="11" ry="13" fill="#ffce48"/>
+        <ellipse cx="-5" cy="71" rx="12" ry="14" fill="#ffce48"/>
+      </g>
+      <g transform="translate(-4 -8)"><g class="blink" style="animation-delay:-1.9s"><use xlink:href="#eye" x="-28"/><use xlink:href="#eye" x="28"/></g></g>
+      <g fill="#ffa7a0"><ellipse cx="-44" cy="8" rx="10" ry="5"/><ellipse cx="37" cy="8" rx="10" ry="5"/></g>
+    </g>
+  </g>
+
+
+  <!-- Fictional misbehaving relay: a raccoon pocketing the same golden key. -->
+  <ellipse cx="480" cy="273" rx="83" ry="10" fill="#a77f99" opacity=".23"/>
+  <g transform="translate(480 168)">
+    <g class="ink" stroke-width="4.3">
+      <g transform="translate(-34 79)">
+        <g class="cycle" style="--action:tail">
+          <path d="M6 17Q-51 33-65-10C-82-59-40-61-34-32Q-32-7 4-12Z" fill="#a69ac8"/>
+          <path d="M-65-10Q-81-56-45-43Q-42-29-65-10ZM-57 4Q-46 0-41-17L-30-12Q-32 10-44 16Z" fill="#49435e" stroke="none"/>
+        </g>
+      </g>
+      <ellipse cx="-27" cy="93" rx="19" ry="14" fill="#524864"/>
+      <ellipse cx="26" cy="93" rx="19" ry="14" fill="#524864"/>
+      <path d="M-35 19Q-61 40-48 84Q-9 102 45 88Q65 38 31 21Z" fill="#9465d3"/>
+      <path d="M-34 56Q-2 64 33 56L37 81Q5 96-36 81Z" fill="#663e98" stroke-width="3"/>
+      <path d="M-42 38Q-73 48-50 71L-23 64M41 39Q70 43 57 67L27 72" fill="#ad7cec"/>
+      <!-- Ears, ruff, mask and a sideways glance. -->
+      <path d="M-76-37C-97-85-61-105-31-71M73-39C101-86 52-104 31-68" fill="#867aa5"/>
+      <path d="M-69-49Q-77-85-47-67M66-49Q80-83 47-67" fill="#ffaaaa" stroke-width="3"/>
+      <path d="M-80-10Q-81-71-21-77L-28-89Q-5-87 7-76L20-86 22-75Q72-73 79-12L88-7 79 1 86 10Q59 47 3 46Q-57 46-84 12L-78 4-88-3Z" fill="#a59cc1"/>
+      <path d="M-78 1Q-62-51-14-21L-2-7Q20-46 56-33Q78-26 77 4Q53 42 3 43Q-58 40-78 1Z" fill="#fff3e4" stroke="none"/>
+      <path d="M-74 0Q-64-36-31-27L-2-12Q26-32 47-29Q71-26 75 3Q47 33 19 12Q0-4-19 12Q-48 32-74 0Z" fill="#39334e" stroke-width="3"/>
+      <g class="cycle" style="--action:smug">
+        <g transform="translate(0 -5)">
+          <g class="blink" style="animation-delay:-.8s">
+            <path d="M-49-10-16-1Q-23 16-40 9Q-48 5-49-10ZM49-10 16-1Q23 16 40 9Q48 5 49-10Z" fill="#ffdf7e" stroke="none"/>
+            <path d="M-25-2v7M38-4v8" stroke-width="6" class="cycle" style="--action:glance"/>
+          </g>
+        </g>
+        <path d="M-8 6Q0 1 9 6Q4 17 0 15Q-4 16-8 6Z" fill="#39334e" stroke-width="2"/>
+        <path d="M-11 23Q5 34 20 17" fill="none" stroke-width="3.5"/>
+        <path d="M9 26 16 32 17 21Z" fill="white" stroke-width="2.4"/>
+      </g>
+      <g class="pop cycle" style="--action:surprised">
+        <g fill="#fffcdf" stroke-width="2">
+          <circle cx="-32" cy="-6" r="12"/><circle cx="32" cy="-6" r="12"/>
+        </g>
+        <path d="M-35-7v3M29-7v3" stroke-width="7"/>
+        <path d="M-7 6Q0 1 7 6Q1 15-7 6Z" fill="#39334e" stroke-width="2"/>
+        <ellipse cy="24" rx="8" ry="9" fill="#ff9287" stroke-width="3"/>
+        <path d="M-62-58Q-42-33-60-31Q-76-31-62-58Z" fill="#86eaff" stroke-width="3"/>
+      </g>
+      <path d="M-56 18l4-6m5 10 4-6m87 5 4-6m4 3 4-6" fill="none" stroke="#ef918f" stroke-width="3"/>
+      <g transform="translate(0 66) rotate(-10)">
+        <g class="cycle" style="--action:stash">
+          <use xlink:href="#key" transform="scale(1.3)"/>
+        </g>
+      </g>
+      <ellipse cx="-38" cy="69" rx="12" ry="13" fill="#514861"/>
+      <ellipse cx="38" cy="65" rx="12" ry="13" fill="#514861"/>
+    </g>
+    <g transform="translate(75 -68)" class="ink" stroke-width="3.5">
+      <path d="M-6-18Q0-29 6-18L24 12Q29 21 18 21H-18Q-29 21-24 12Z" fill="#ff826e"/>
+      <path d="M0-8V4M0 12v.3" stroke="#fff" stroke-width="5"/>
+    </g>
+  </g>
+
+  <g fill="#f9b231" stroke="#be7b2b" stroke-width="1.3">
+    <g transform="translate(26 102)"><use xlink:href="#star" class="twinkle"/></g>
+    <g transform="translate(238 240) scale(.8)"><use xlink:href="#star" class="twinkle" style="animation-delay:-1s"/></g>
+    <g transform="translate(929 105)"><use xlink:href="#star" class="twinkle" style="animation-delay:-1s"/></g>
+    <g transform="translate(716 243) scale(.8)"><use xlink:href="#star" class="twinkle"/></g>
+  </g>
+  <g class="name">
+    <text x="128" y="313">MixAPI 仁王盾</text>
+    <text x="480" y="313" class="red">问题中转站</text>
+    <text x="833" y="313">HoneyHit</text>
+  </g>
+  <g class="label">
+    <g class="cycle" style="--action:registerLine;font-size:22px">
+      <g transform="translate(200 32)">
+        <path d="M-159-23H159Q182-23 182 0T159 23H-61L-75 36-88 23H-159Q-182 23-182 0T-159-23Z" fill="#146682" stroke="#29314d" stroke-width="3"/>
+        <text y="8" style="fill:white">随机一个 root 密码，登记下！</text>
+      </g>
+      <g transform="translate(480 32)" color="#23869a">
+        <use xlink:href="#arrow" transform="scale(1.13 1)"/>
+        <g class="moving cycle" style="--action:register"><use xlink:href="#key"/></g>
+      </g>
+      <g transform="translate(760 32)">
+        <g class="cycle" style="--action:confirmed">
+          <path d="M-159-23H159Q182-23 182 0T159 23H87L74 36 60 23H-159Q-182 23-182 0T-159-23Z" fill="#ffdc83" stroke="#29314d" stroke-width="3"/>
+          <text y="8">这个 root 密码未登记过，可用！</text>
+        </g>
+      </g>
+    </g>
+    <g transform="translate(299 174)" color="#23869a">
+      <text y="-30" class="blue">模型请求</text>
+      <use xlink:href="#arrow"/>
+      <g class="moving cycle" style="--action:request"><use xlink:href="#packet"/></g>
+    </g>
+    <g transform="translate(660 174)" color="#da5059">
+      <text y="-30" class="red" style="font-size:21px">次日尝试登录</text>
+      <use xlink:href="#arrow"/>
+      <g class="moving cycle" style="--action:login"><use xlink:href="#key"/></g>
+    </g>
+    <g transform="translate(480 336)">
+      <use xlink:href="#longArrow" transform="scale(-1 1)"/>
+      <text y="34" class="blue">MixAPI，你生成的诱饵有人偷用啦！</text>
+      <g class="moving cycle" style="--action:events"><use xlink:href="#page" transform="scale(.77)"/></g>
+    </g>
+  </g>
+  <!-- The relay opens the request and reads it with a magnifying glass. -->
+  <g transform="translate(480 237)">
+    <g class="pop ink cycle" stroke-width="3" style="--action:read">
+      <rect x="-56" y="-29" width="112" height="62" rx="9" fill="#e1d8f0"/>
+      <rect x="-56" y="-33" width="112" height="62" rx="9" fill="#fffdf6"/>
+      <path d="M-42-21H-8M2-21H18M-42-11H6" stroke="#8696ad" stroke-width="4"/>
+      <rect x="-48" y="-3" width="96" height="25" rx="5" fill="#ffe7a0" stroke="none"/>
+      <text y="15" style="font:700 16px monospace;stroke:none">root ••••</text>
+      <g class="cycle" style="--action:scan">
+        <path d="M13 13 27 27" stroke-width="10"/>
+        <path d="M13 13 27 27" stroke="#9e77d9" stroke-width="4"/>
+        <circle r="17" fill="#8ce8ff" fill-opacity=".3" stroke-width="4"/>
+        <path d="M-11-3Q-10-9-4-11" stroke="white" fill="none"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(480 38)">
+    <g class="pop cycle" style="--action:inspect">
+      <path d="M-143-22H143Q165-22 165 0T143 22H12L0 32-12 22H-143Q-165 22-165 0T-143-22" fill="#623e84" stroke="#29314d" stroke-width="3"/>
+      <text y="8" style="font-size:23px;font-weight:700;fill:white">看到请求中有服务器密码！</text>
+    </g>
+    <g class="pop cycle" style="--action:save">
+      <path d="M-63-21H63Q84-21 84 0T63 21H12L0 32-12 21H-63Q-84 21-84 0T-63-21" fill="#623e84" stroke="#29314d" stroke-width="3"/>
+      <text y="8" style="font-size:23px;font-weight:700;fill:white">偷偷存起来…</text>
+    </g>
+    <g class="pop cycle" style="--action:mischief">
+      <path d="M-78-22H78Q100-22 100 0T78 22H12L0 32-12 22H-78Q-100 22-100 0T-78-22" fill="#a82f4b" stroke="#29314d" stroke-width="3"/>
+      <text y="8" style="font-size:23px;font-weight:700;fill:white">我来干坏事！</text>
+    </g>
+  </g>
+  <g transform="translate(675 37)">
+    <g class="pop cycle" style="--action:alert">
+      <path d="M-228-30H228Q250-30 250-8V8Q250 30 228 30H172L159 43 146 30H-228Q-250 30-250 8V-8Q-250-30-228-30Z" fill="#ffdc83" stroke="#29314d" stroke-width="3"/>
+      <text y="-5" style="font-size:23px;font-weight:800">有人来干坏事了！</text>
+      <text y="20" style="font-size:22px;font-weight:600">我记录一下登录所用的密码，登记下诱饵使用。</text>
+    </g>
+  </g>
+
+  <!-- The decision belongs to MixAPI. The stamp travels from its shield to the relay. -->
+  <g transform="translate(125 38)">
+    <g class="pop cycle" style="--action:gotcha">
+      <path d="M-57-22H57Q79-22 79 0T57 22H12L0 34-12 22H-57Q-79 22-79 0T-57-22" fill="#146682" stroke="#29314d" stroke-width="3"/>
+      <text y="8" style="font-size:23px;font-weight:800;fill:white">抓到你啦！</text>
+    </g>
+  </g>
+  <g transform="translate(480 244)">
+    <g class="pop cycle" style="--action:delist">
+      <g class="ink" stroke="#bc243c" stroke-width="4" fill="#fff6e9">
+        <rect x="-79" y="-26" width="158" height="52" rx="9" stroke="#b52a42"/>
+        <rect x="-73" y="-20" width="146" height="40" rx="5" stroke="#d3525c" stroke-width="1.5"/>
+        <circle cx="-51" r="12" fill="#bc243c" stroke="none"/>
+        <path d="M-57 0H-45" stroke="#fff"/>
+      </g>
+      <text x="16" y="10" style="font-size:30px;letter-spacing:3px;font-weight:900;fill:#b52a42">已下架</text>
+    </g>
+  </g>
+
+  <g transform="translate(0 422)">
+    <rect x="26" y="-23" width="114" height="46" rx="23" fill="#ffda78"/>
+    <g class="overview">
+      <text x="83" y="8" style="font-size:22px;font-weight:700">情景示例</text>
+      <text x="160" y="8" class="caption">问题中转站次日偷用诱饵，仁王盾按编号查到并下架该渠道。</text>
+    </g>
+    <g class="caption">
+      <g class="step" style="--offset:0s">
+        <text x="83" y="8">01 / 07</text><text x="160" y="8" class="caption">HoneyHit 查重并登记成功后，MixAPI 才会发出模型请求。</text>
+      </g>
+      <g class="step" style="--offset:-18s">
+        <text x="83" y="8">02 / 07</text><text x="160" y="8" class="caption">问题中转站翻看模型请求，发现了服务器密码。</text>
+      </g>
+      <g class="step" style="--offset:-15s">
+        <text x="83" y="8">03 / 07</text><text x="160" y="8" class="caption">中转站把这串密码保存下来。</text>
+      </g>
+      <g class="step" style="--offset:-12s">
+        <text x="83" y="8">04 / 07</text><text x="160" y="8" class="caption">第二天，中转站拿出私存的密码，准备登录服务器。</text>
+      </g>
+      <g class="step" style="--offset:-9s">
+        <text x="83" y="8">05 / 07</text><text x="160" y="8" class="caption">HoneyHit 按密码匹配诱饵，记录编号、时间和来源 IP。</text>
+      </g>
+      <g class="step" style="--offset:-6s">
+        <text x="83" y="8">06 / 07</text><text x="160" y="8" class="caption">MixAPI 拉取命中记录，凭诱饵编号查到对应的上游渠道。</text>
+      </g>
+      <g class="step" style="--offset:-3s">
+        <text x="83" y="8">07 / 07</text><text x="160" y="8" class="caption">仁王盾确认诱饵被事后使用，按已启用的策略下架该渠道。</text>
+      </g>
+    </g>
+  </g>
+</svg>

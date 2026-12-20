@@ -1,0 +1,37 @@
+# HoneyHit
+
+**怎么知道 AI 中转站有没有窃取我在模型请求中提供的敏感信息，比如 root 账号密码？**
+
+![情景示例：MixAPI 向 HoneyHit 登记虚构密码。问题中转站查看模型请求，发现并私存服务器密码，次日尝试登录。HoneyHit 按登录密码匹配诱饵并记录命中，MixAPI 仁王盾查到对应渠道，按策略将其下架。](docs/assets/honeyhit.svg)
+
+HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API Key 和带令牌的链接**。请只用专为测试生成的凭据，切勿发送真实密码。
+
+## 如何确认命中对应哪个上游渠道？
+
+**每轮投放只对应一个渠道。在同一个 HoneyHit 数据库中，一个 SSH 诱饵密码只对应一个 `bait_id`。**
+
+1. **先登记，再发送。** [MixAPI 算力共享](https://mixapi.io/) 的 **仁王盾** 每次投放 SSH 诱饵时都会随机生成新密码和独立编号 `bait_id`。HoneyHit 若发现密码已被其他编号占用，会返回 `409 bait_conflict`，MixAPI 随即停止本轮投放。登记成功后，仁王盾先记下编号、检测轮次和目标渠道，再发送模型请求。
+2. **按密码精确匹配。** 有人尝试 SSH 登录时，HoneyHit 用完整密码查回唯一的 `bait_id`，区分大小写。
+3. **按编号和时间复核。** 仁王盾用命中记录里的 `bait_id` 查回原投放记录。对于已发出的请求，响应结束后 **超过 10 分钟** 才发生的命中，仁王盾判为该渠道的事后使用，并按已启用的策略处置。
+
+<details>
+<summary>上游如何核对一条 SSH 命中？</summary>
+
+以虚构的渠道 A 为例，以下时间均为 UTC，编号仅作示意。
+
+| 记录 | 诱饵编号 | 可核对的信息 |
+| --- | --- | --- |
+| MixAPI 投放账本 | `b_demo01` | 渠道 A，第 42 轮，10 月 1 日 14:30:00 响应结束 |
+| HoneyHit 命中记录 | `b_demo01` | SSH 登录尝试，10 月 2 日 02:17:00 命中 |
+
+两条记录的编号一致，且命中发生在响应结束 **11 小时 47 分钟后**。复核时应对照原始投放记录与命中时间，不用披露密码。这里的时间取自 HoneyHit 观察到登录尝试的时刻，与 MixAPI 何时拉取记录无关。
+
+同一轮向同一渠道重试可能沿用原密码和编号。换渠道或开始新一轮投放时，会重新生成。多实例复核时还应核对 `instance_id`。
+
+HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L325)及以下测试。
+
+[登记冲突测试](internal/store/store_test.go#L25) · [SSH 匹配测试](internal/sshbait/sshbait_test.go#L20) · [命中分类规则](docs/mixapi.md#5-仁王盾如何判定)
+
+</details>
+
+[安装、启动与部署](docs/deployment.md) · [配置说明](docs/config.md) · [接口文档](docs/api.md) · [MixAPI 仁王盾接入流程](docs/mixapi.md)

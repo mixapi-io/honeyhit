@@ -1,0 +1,8 @@
+/honeyhit
+/dist/
+*.db
+*.db-wal
+*.db-shm
+config.yml
+config.yaml
+admin.token

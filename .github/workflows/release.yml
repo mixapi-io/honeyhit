@@ -1,0 +1,84 @@
+name: Release
+
+# 推 v* tag 时：跑测试 → 交叉编译 linux/amd64、linux/arm64 静态二进制 →
+# 打包（二进制 + 配置示例 + 部署、配置、接口与接入文档）→ 创建同名 GitHub Release 并上传产物。
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      # systemd 启动的 self-hosted runner 可能没有 HOME；为 Action 和构建工具提供
+      # job 级临时 HOME，既避免 setup-go 失败，也不把凭据/缓存写进宿主机账户目录。
+      - name: Initialize self-hosted runner environment
+        run: |
+          set -eu
+          : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          JOB_HOME="${RUNNER_TEMP}/home"
+          mkdir -p "${JOB_HOME}/.cache"
+          {
+            echo "HOME=${JOB_HOME}"
+            echo "XDG_CACHE_HOME=${JOB_HOME}/.cache"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go vet / go test
+        run: |
+          set -eu
+          go vet ./...
+          go test ./... -count=1
+
+      - name: Build and package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          VERSION="${TAG#v}"
+          rm -rf dist && mkdir -p dist
+          for ARCH in amd64 arm64; do
+            NAME="honeyhit_${VERSION}_linux_${ARCH}"
+            STAGE="dist/${NAME}"
+            mkdir -p "${STAGE}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" go build -trimpath \
+              -ldflags "-s -w -X honeyhit/internal/admin.Version=${VERSION}" \
+              -o "${STAGE}/honeyhit" ./cmd/honeyhit
+            cp config.example.yml "${STAGE}/"
+            cp docs/api.md docs/config.md docs/mixapi.md deploy/nginx.conf.example "${STAGE}/"
+            sed 's|\.\./deploy/nginx.conf.example|nginx.conf.example|g' docs/deployment.md > "${STAGE}/deployment.md"
+            tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+            rm -rf "${STAGE}"
+          done
+          cp config.example.yml dist/
+          (cd dist && sha256sum *.tar.gz config.example.yml > SHA256SUMS)
+          ls -l dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          # 含 - 的 tag（如 v1.2.0-rc1）标记为预发布
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
+            dist/config.example.yml
+            dist/SHA256SUMS
