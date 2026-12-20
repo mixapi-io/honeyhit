@@ -261,6 +261,15 @@ func (s *Store) RegisterBaits(ctx context.Context, in []BaitInput, now time.Time
 	}
 	defer tx.Rollback()
 
+	// The namespace may have been deleted since request authentication.
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM namespaces WHERE id=?)", NamespaceID(ctx)).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
+
 	nowMs := now.UnixMilli()
 	out := make([]BaitResult, 0, len(in))
 	for _, b := range in {

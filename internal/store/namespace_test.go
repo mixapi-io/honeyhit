@@ -35,7 +35,7 @@ func TestLegacyMigrationAndScopedPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SaveNamespace(ctx, "merchant", "商户"); err != nil {
+	if _, err = s.SaveNamespace(ctx, "merchant", "商户"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.RegisterBaits(other, []BaitInput{{"new", "url_token", "abcdef1234567890"}}, t0); err != nil {
@@ -70,6 +70,27 @@ func TestLegacyMigrationAndScopedPagination(t *testing.T) {
 	}
 }
 
+func TestDeleteNamespaceBlocksStaleRegistration(t *testing.T) {
+	s := openTest(t)
+	ctx := WithNamespace(t.Context(), "merchant")
+	token, err := s.SaveNamespace(ctx, "merchant", "商户")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.NamespaceToken(ctx, "merchant"); err != nil || got != token {
+		t.Fatal("saved token is not copyable", err)
+	}
+	if err := s.DeleteNamespace(ctx, "merchant"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterBaits(ctx, []BaitInput{{"new", "url_token", "abcdef1234567890"}}, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatal("registration after deletion", err)
+	}
+	if _, err := s.NamespaceToken(ctx, "merchant"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("deleted token is still available", err)
+	}
+}
+
 func TestNamespaceTokenEncryptedCopy(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "tokens.db")
@@ -97,6 +118,9 @@ func TestNamespaceTokenEncryptedCopy(t *testing.T) {
 	}
 	s := open()
 	defer func() { s.Close() }()
+	if token, err := s.SaveNamespace(ctx, "merchant", "旧商户"); err != nil || token != "" {
+		t.Fatal("rename replaced legacy token", err)
+	}
 	if _, err = s.NamespaceToken(ctx, "merchant"); !errors.Is(err, ErrTokenUnavailable) {
 		t.Fatal("legacy token is not recoverable")
 	}
@@ -146,6 +170,15 @@ func TestNamespaceTokenEncryptedCopy(t *testing.T) {
 	}
 	if _, err := s.RotateNamespaceToken(ctx, "merchant", false); err == nil {
 		t.Fatal("overwrote missing key")
+	}
+	if token, err := s.SaveNamespace(ctx, "merchant", "商户"); err != nil || token != "" {
+		t.Fatal("rename required the missing key", err)
+	}
+	if _, err := s.SaveNamespace(ctx, "new", "新业务"); err == nil {
+		t.Fatal("saved without a key")
+	}
+	if found, err := s.HasNamespace(ctx, "new"); err != nil || found {
+		t.Fatal("failed save left a namespace", err)
 	}
 	if id, err := s.NamespaceByToken(ctx, secret); err != nil || id != "merchant" {
 		t.Fatal("lost authentication")

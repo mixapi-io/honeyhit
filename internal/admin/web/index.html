@@ -65,7 +65,7 @@
             <label>业务标识<input id="ns-id" required maxlength="48" pattern="[a-z][a-z0-9_\-]{0,47}" placeholder="merchant" spellcheck="false"></label>
             <label>业务名称<input id="ns-label" required maxlength="64" placeholder="商户诱饵"></label>
           </div>
-          <p>标识以小写字母开头，可包含小写字母、数字、下划线和短横线，保存后不可更改。</p>
+          <p>标识以小写字母开头，可包含小写字母、数字、下划线和短横线，保存后不可更改。保存时自动生成业务令牌，已有令牌保持不变。</p>
           <div class="actions"><button type="button" id="ns-cancel" hidden>取消</button><button class="primary">保存业务</button></div>
         </form>
         <div class="panel card" id="issued" hidden>
@@ -76,7 +76,7 @@
           </div>
         </div>
         <div class="grid" id="ns-cards"></div>
-        <p>复制不会更换令牌。更换或撤销会使旧令牌立即失效。</p>
+        <p>更换令牌或删除业务后，旧令牌立即失效。默认业务和已有诱饵或命中记录的业务不能删除。</p>
       </section>
       <section id="registry" hidden>
         <div class="panel">

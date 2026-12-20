@@ -95,32 +95,103 @@ func (s *Store) Namespaces(ctx context.Context) ([]Namespace, error) {
 	return result, rows.Err()
 }
 
-func (s *Store) SaveNamespace(ctx context.Context, id, label string) error {
+// SaveNamespace returns a token only when it issues one. Renaming a business
+// with an existing token requires neither the plaintext nor the encryption key.
+func (s *Store) SaveNamespace(ctx context.Context, id, label string) (string, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO namespaces(id,label) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label`, id, label)
-	return err
+
+	res, err := s.db.ExecContext(ctx, "UPDATE namespaces SET label=? WHERE id=? AND token_hash IS NOT NULL", label, id)
+	if err != nil {
+		return "", err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 0 {
+		return "", err
+	}
+
+	token, err := s.newNamespaceToken(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	// Persist the label and both token fields in one statement. A concurrent
+	// issuer must never have its token replaced by a save.
+	res, err = s.db.ExecContext(ctx, `INSERT INTO namespaces(id,label,token_hash,token_ciphertext) VALUES(?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET label=excluded.label, token_hash=excluded.token_hash,
+		token_ciphertext=excluded.token_ciphertext WHERE namespaces.token_hash IS NULL`,
+		id, label, token.digest, token.encrypted)
+	if err != nil {
+		return "", err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", errors.New("namespace token changed during save")
+	}
+	return token.value, nil
+}
+
+var (
+	ErrDefaultNamespace  = errors.New("cannot delete default namespace")
+	ErrNamespaceNotEmpty = errors.New("namespace contains baits or hits")
+)
+
+func (s *Store) DeleteNamespace(ctx context.Context, id string) error {
+	if id == DefaultNamespace {
+		return ErrDefaultNamespace
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	res, err := s.db.ExecContext(ctx, `DELETE FROM namespaces WHERE id=?
+		AND NOT EXISTS (SELECT 1 FROM baits WHERE namespace=?)
+		AND NOT EXISTS (SELECT 1 FROM hits WHERE namespace=?)`, id, id, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 0 {
+		return err
+	}
+	found, err := s.HasNamespace(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	return ErrNamespaceNotEmpty
+}
+
+type namespaceToken struct {
+	value             string
+	digest, encrypted []byte
+}
+
+func (s *Store) newNamespaceToken(ctx context.Context, id string) (namespaceToken, error) {
+	aead, err := s.namespaceCipher(ctx, true)
+	if err != nil {
+		return namespaceToken{}, err
+	}
+	var buf [32]byte
+	rand.Read(buf[:])
+	value := "hhb_" + hex.EncodeToString(buf[:])
+	sum := sha256.Sum256([]byte(value))
+	return namespaceToken{value: value, digest: sum[:], encrypted: aead.Seal(nil, nil, []byte(value), []byte(id))}, nil
 }
 
 // RotateNamespaceToken changes the authentication digest and encrypted copy together.
 func (s *Store) RotateNamespaceToken(ctx context.Context, id string, revoke bool) (string, error) {
-	var token string
-	var digest, encrypted []byte
+	var token namespaceToken
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	if !revoke {
-		aead, err := s.namespaceCipher(ctx, true)
+		var err error
+		token, err = s.newNamespaceToken(ctx, id)
 		if err != nil {
 			return "", err
 		}
-		var buf [32]byte
-		rand.Read(buf[:])
-		token = "hhb_" + hex.EncodeToString(buf[:])
-		sum := sha256.Sum256([]byte(token))
-		digest = sum[:]
-		encrypted = aead.Seal(nil, nil, []byte(token), []byte(id))
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE namespaces SET token_hash=?, token_ciphertext=? WHERE id=?", digest, encrypted, id)
+	res, err := s.db.ExecContext(ctx, "UPDATE namespaces SET token_hash=?, token_ciphertext=? WHERE id=?", token.digest, token.encrypted, id)
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +202,7 @@ func (s *Store) RotateNamespaceToken(ctx context.Context, id string, revoke bool
 	if n == 0 {
 		return "", ErrNotFound
 	}
-	return token, nil
+	return token.value, nil
 }
 
 func (s *Store) NamespaceByToken(ctx context.Context, token string) (string, error) {

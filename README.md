@@ -15,7 +15,7 @@ HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API 
 在 `app.yaml` 中设置 `admin.username` 和 `admin.password`，启动后用账号密码登录[管理后台](http://127.0.0.1:8443/)。密码留空时关闭网页登录。`admin.token` 仅用于 API。新安装时 HTTP 和 SSH 诱饵均已关闭。
 
 - **诱饵服务** 配置监听地址、端口、公布地址和 HTTP 可信代理，点击“保存并启动”。下次启动会恢复已启用的服务。
-- **业务管理** 新建业务、修改显示名称，生成、更换或撤销独立业务令牌。旧库升级自动归入 `renwang`。详见[业务隔离](docs/api.md#30-业务隔离)。
+- **业务管理** 保存业务时自动生成令牌，改名时保留已有令牌。可复制或更换令牌，也可删除没有诱饵和命中记录的非默认业务。旧库升级自动归入默认业务 `renwang`。详见[业务隔离](docs/api.md#30-业务隔离)。
 - **诱饵列表** 选择业务后，可按 `bait_id` 片段、类型和命中状态筛选。点击诱饵编号查看登记信息和诱饵值，点击命中次数逐条查看命中详情。
 - **访问控制** 维护来源白名单和更换管理令牌。更换后请同步更新接入的客户端。
 
@@ -43,7 +43,7 @@ HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API 
 
 同一轮向同一渠道重试可能沿用原密码和编号。换渠道或开始新一轮投放时，会重新生成。多实例复核时还应核对 `instance_id`。
 
-HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L365)及以下测试。
+HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L398)及以下测试。
 
 [登记冲突测试](internal/store/store_test.go#L25) · [SSH 匹配测试](internal/sshbait/sshbait_test.go#L20) · [命中分类规则](docs/mixapi.md#5-仁王盾如何判定)
 

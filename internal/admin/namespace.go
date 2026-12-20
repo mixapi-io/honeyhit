@@ -82,11 +82,33 @@ func (s *Server) saveNamespace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request", "请检查业务标识和名称")
 		return
 	}
-	if err := s.Store.SaveNamespace(r.Context(), id, label); err != nil {
+	token, err := s.Store.SaveNamespace(r.Context(), id, label)
+	if err != nil {
 		s.internal(w, "save namespace", err)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"namespace": id, "label": label})
+	result := map[string]string{"namespace": id, "label": label}
+	if token != "" {
+		result["token"] = token
+	}
+	writeJSON(w, 200, result)
+}
+
+func (s *Server) deleteNamespace(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	err := s.Store.DeleteNamespace(r.Context(), id)
+	switch {
+	case errors.Is(err, store.ErrDefaultNamespace):
+		writeError(w, 409, "default_namespace", "默认业务不能删除。")
+	case errors.Is(err, store.ErrNamespaceNotEmpty):
+		writeError(w, 409, "namespace_not_empty", "业务已有诱饵或命中记录，不能删除。")
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, 404, "not_found", "业务不存在")
+	case err != nil:
+		s.internal(w, "delete namespace", err)
+	default:
+		writeJSON(w, 200, map[string]string{"namespace": id})
+	}
 }
 
 func (s *Server) namespaceToken(w http.ResponseWriter, r *http.Request) {

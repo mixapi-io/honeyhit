@@ -257,7 +257,7 @@ func TestSameBaitInTwoPlaces(t *testing.T) {
 func TestMixedNamespacesOmitSharedPayload(t *testing.T) {
 	st, srv := setup(t)
 	other := store.WithNamespace(t.Context(), "merchant")
-	if err := st.SaveNamespace(other, "merchant", "商户"); err != nil {
+	if _, err := st.SaveNamespace(other, "merchant", "商户"); err != nil {
 		t.Fatal(err)
 	}
 	const otherToken = "merchant_test_only"

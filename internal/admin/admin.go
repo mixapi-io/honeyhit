@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("POST /api/v1/baits/{bait_id}/reveal", s.revealBait)
 	admin.HandleFunc("GET /api/v1/namespaces", s.namespaces)
 	admin.HandleFunc("PUT /api/v1/namespaces/{id}", s.saveNamespace)
+	admin.HandleFunc("DELETE /api/v1/namespaces/{id}", s.deleteNamespace)
 	admin.HandleFunc("POST /api/v1/namespaces/{id}/token", s.namespaceToken)
 	admin.HandleFunc("DELETE /api/v1/namespaces/{id}/token", s.namespaceToken)
 	admin.HandleFunc("POST /api/v1/namespaces/{id}/token/copy", s.copyNamespaceToken)
@@ -257,8 +258,11 @@ func (s *Server) registerBaits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := s.Store.RegisterBaits(r.Context(), in, s.Now())
-	var conflict *store.ConflictError
-	if errors.As(err, &conflict) {
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "业务不存在")
+		return
+	}
+	if conflict, ok := errors.AsType[*store.ConflictError](err); ok {
 		writeError(w, http.StatusConflict, "bait_conflict", conflict.Msg)
 		return
 	}

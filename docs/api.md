@@ -82,6 +82,8 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
   | 403 | `forbidden` | 已建立的连接不再符合当前白名单 |
   | 404 | `not_found` | 资源不存在 |
   | 409 | `bait_conflict` | 同 `bait_id` 内容不同，或同 `kind` 的值已被其他 `bait_id` 占用 |
+  | 409 | `default_namespace` | 不能删除默认业务 `renwang` |
+  | 409 | `namespace_not_empty` | 业务已有诱饵或命中记录，不能删除 |
   | 409 | `listen_failed` | 绑定新地址失败，保留原设置 |
   | 413 | `too_many_items` | 单次登记超过 100 条 |
   | 500 | `internal` | 内部错误，可重试 |
@@ -93,9 +95,10 @@ SSH 诱饵与真实 SSH 服务应使用不同的监听地址或端口。例如�
 | 仅管理员可用的接口 | 行为 |
 |---|---|
 | `GET /namespaces` | 返回 `namespaces` 数组，包含 namespace、label、token_set、token_copyable、baits_total、hits_total |
-| `PUT /namespaces/{id}` | 传入 `{"label":"商户诱饵"}`，新建或更新显示名称，不改变令牌 |
+| `PUT /namespaces/{id}` | 传入 `{"label":"商户诱饵"}`，返回 `namespace` 和 `label`。新建业务或保存没有令牌的业务时，自动生成并额外返回 `token`。已有令牌保持不变且不回显 |
+| `DELETE /namespaces/{id}` | 删除没有诱饵和命中记录的非默认业务，返回 `namespace`。该业务令牌立即失效 |
 | `POST /namespaces/{id}/token` | 生成或更换业务令牌，返回一次 `token`，旧业务令牌立即失效 |
-| `DELETE /namespaces/{id}/token` | 撤销业务令牌，保留登记和历史命中 |
+| `DELETE /namespaces/{id}/token` | 撤销业务令牌，保留登记和历史命中。再次保存该业务会生成新令牌 |
 
 管理员可通过查询参数 `?namespace=merchant` 在下列数据接口选择已有业务。业务令牌只能操作绑定的业务，尝试切换返回 403，不能调用设置或业务管理接口。新业务令牌保存鉴权摘要和密文。`token_copyable` 表示已有加密副本，旧版仅存摘要的令牌仍可鉴权。登录后台点击「复制令牌」时，浏览器通过受会话保护的 `POST /console/api/v1/namespaces/{id}/token/copy` 获取当前令牌，管理和业务 Bearer 令牌均不能调用复制接口。撤销访问不影响监听器和历史诱饵。不要在 URL、日志、前端配置中放置令牌。
 

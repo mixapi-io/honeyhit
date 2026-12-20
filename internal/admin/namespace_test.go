@@ -29,13 +29,21 @@ func TestBusinessScope(t *testing.T) {
 		}
 		return out
 	}
-	call(token, "PUT", "namespaces/merchant", `{"label":"商户"}`, 200)
-	issue := func() string { return call(token, "POST", "namespaces/merchant/token", "", 200)["token"].(string) }
-	secret := issue()
+	secret := call(token, "PUT", "namespaces/merchant", `{"label":"商户"}`, 200)["token"].(string)
+	if !strings.HasPrefix(secret, "hhb_") {
+		t.Fatal("missing business token")
+	}
+	renamed := call(token, "PUT", "namespaces/merchant", `{"label":"商户诱饵"}`, 200)
+	if _, ok := renamed["token"]; ok || renamed["label"] != "商户诱饵" {
+		t.Fatal("rename should update only the label")
+	}
+	call(secret, "DELETE", "namespaces/merchant", "", 403)
+	call(token, "DELETE", "namespaces/renwang", "", 409)
 	call(token, "POST", "namespaces/merchant/token/copy", "", 403)
 	call(secret, "POST", "namespaces/merchant/token/copy", "", 403)
 	const body = `{"baits":[{"bait_id":"b1","kind":"url_token","value":"1234567890abcdef"}]}`
 	call(secret, "POST", "baits", body, 200)
+	call(token, "DELETE", "namespaces/merchant", "", 409)
 	call(secret, "POST", "baits", body, 200)
 	call(token, "POST", "baits", body, 409)
 	call(token, "POST", "baits", strings.Replace(body, "b1", "b2", 1), 409)
@@ -70,9 +78,20 @@ func TestBusinessScope(t *testing.T) {
 	if res := call(secret, "GET", "info", "", 200); res["namespace"] != "merchant" || res["business_token"] != true || len(res["counters"].(map[string]any)) != 2 {
 		t.Fatal(res)
 	}
-	next := issue()
+	next := call(token, "POST", "namespaces/merchant/token", "", 200)["token"].(string)
 	call(secret, "GET", "info", "", 401)
 	call(next, "GET", "info", "", 200)
 	call(token, "DELETE", "namespaces/merchant/token", "", 200)
 	call(next, "GET", "info", "", 401)
+	reissued := call(token, "PUT", "namespaces/merchant", `{"label":"商户"}`, 200)["token"].(string)
+	call(reissued, "GET", "baits/b1", "", 200)
+	call(next, "GET", "info", "", 401)
+
+	temporary := call(token, "PUT", "namespaces/temp", `{"label":"临时"}`, 200)["token"].(string)
+	call(temporary, "GET", "info", "", 200)
+	call(token, "DELETE", "namespaces/temp", "", 200)
+	call(temporary, "GET", "info", "", 401)
+	call(token, "DELETE", "namespaces/temp", "", 404)
+	call(token, "GET", "baits?namespace=temp", "", 404)
+	call(reissued, "GET", "baits/b1", "", 200)
 }

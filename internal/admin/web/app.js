@@ -412,12 +412,20 @@ function editNamespace(item) {
   if (item) $("#ns-label").focus();
 }
 
-async function changeToken(item, revoke) {
-  if (item.token_set && !confirm("确认" + (revoke ? "撤销" : "更换") + "「" + item.label + "」的业务令牌？旧业务令牌将立即失效。")) return;
+async function changeToken(item) {
+  if (item.token_set && !confirm("确认更换「" + item.label + "」的业务令牌？旧业务令牌将立即失效。")) return;
   hideIssued();
-  const data = await api("namespaces/" + item.namespace + "/token", undefined, revoke ? "DELETE" : "POST");
-  if (revoke) notice("业务令牌已撤销");
-  else showIssued(item.namespace, data.token);
+  const data = await api("namespaces/" + item.namespace + "/token", undefined, "POST");
+  showIssued(item.namespace, data.token);
+  await loadNamespaces();
+}
+
+async function deleteNamespace(item) {
+  if (!confirm(`确认删除业务「${item.label} · ${item.namespace}」？业务令牌将立即失效，删除后无法恢复。`)) return;
+  await api("namespaces/" + item.namespace, undefined, "DELETE");
+  if ($("#issued-name").textContent === item.namespace) hideIssued();
+  if ($("#ns-id").readOnly && $("#ns-id").value === item.namespace) editNamespace();
+  notice("业务已删除");
   await loadNamespaces();
 }
 
@@ -449,9 +457,14 @@ async function loadNamespaces() {
         hint.textContent = "旧令牌仅保存摘要，仍然有效。如需复制，请更换令牌并同步更新客户端。";
         card.append(hint);
       }
-      add("撤销令牌", () => changeToken(item, true));
     }
-    add(item.token_set ? "更换令牌" : "生成令牌", () => changeToken(item, false));
+    add(item.token_set ? "更换令牌" : "生成令牌", () => changeToken(item));
+    const remove = add("删除", () => deleteNamespace(item));
+    remove.className = "danger";
+    if (item.namespace === "renwang" || item.baits_total || item.hits_total) {
+      remove.disabled = true;
+      remove.title = item.namespace === "renwang" ? "默认业务不能删除" : "已有诱饵或命中记录，不能删除";
+    }
     card.append(actions);
     return card;
   }));
@@ -464,10 +477,12 @@ $("#namespace-form").onsubmit = event => {
     if (!$("#ns-id").readOnly && (await api("namespaces")).namespaces.some(n => n.namespace === id)) {
       throw new Error("业务标识已存在，请选择编辑。");
     }
-    await api("namespaces/" + id, { label: $("#ns-label").value });
+    const { token } = await api("namespaces/" + id, { label: $("#ns-label").value });
     editNamespace();
+    hideIssued();
+    if (token) showIssued(id, token);
+    notice(token ? "业务已保存，已生成业务令牌" : "业务已保存");
     await loadNamespaces();
-    notice("业务已保存");
   });
 };
 $("#ns-cancel").onclick = () => editNamespace();
