@@ -16,7 +16,7 @@ cp -i config.example.yml config.yml
 <details>
 <summary>从源码编译</summary>
 
-使用 Go 1.26 或更高版本，在仓库根目录执行以下命令，再按上面的步骤启动。
+使用 Go 1.27.2 或更高版本，在仓库根目录执行以下命令，再按上面的步骤启动。
 
 ```bash
 go build -o ./honeyhit ./cmd/honeyhit
