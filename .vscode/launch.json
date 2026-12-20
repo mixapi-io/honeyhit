@@ -1,0 +1,15 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "HoneyHit (bin)",
+            "type": "go",
+            "request": "launch",
+            "mode": "debug",
+            "program": "${workspaceFolder}/cmd/honeyhit",
+            "cwd": "${workspaceFolder}/bin",
+            "output": "${workspaceFolder}/bin/__debug_bin",
+            "preLaunchTask": "HoneyHit: 准备运行目录"
+        }
+    ]
+}

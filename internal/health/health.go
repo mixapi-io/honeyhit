@@ -32,3 +32,10 @@ func (s *Status) Problems() []string {
 	sort.Strings(out)
 	return out
 }
+
+// Clear removes a failure after recovery or an intentional stop.
+func (s *Status) Clear(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.failed, name)
+}

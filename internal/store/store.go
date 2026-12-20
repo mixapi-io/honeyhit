@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS baits (
 	last_hit_at INTEGER,
 	UNIQUE (kind, value)
 );
+CREATE INDEX IF NOT EXISTS baits_created ON baits(created_at DESC, bait_id);
 CREATE TABLE IF NOT EXISTS hits (
 	hit_id      INTEGER PRIMARY KEY AUTOINCREMENT,
 	bait_id     TEXT NOT NULL,
@@ -302,12 +303,39 @@ type BaitInfo struct {
 }
 
 func (s *Store) GetBait(ctx context.Context, baitID string) (*BaitInfo, error) {
+	return scanBait(s.db.QueryRowContext(ctx,
+		`SELECT bait_id, kind, created_at, hit_count, last_hit_at FROM baits WHERE bait_id = ?`, baitID))
+}
+
+// ListBaits omits values even at the SQL boundary. instr treats underscores
+// in a bait_id as literal characters and preserves case.
+func (s *Store) ListBaits(ctx context.Context, search, kind string, limit, offset int) ([]BaitInfo, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT bait_id,kind,created_at,hit_count,last_hit_at FROM baits
+		WHERE (? = '' OR instr(bait_id, ?) > 0) AND (? = '' OR kind = ?)
+		ORDER BY created_at DESC, bait_id LIMIT ? OFFSET ?`, search, search, kind, kind, limit+1, offset)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	list := make([]BaitInfo, 0, limit)
+	for rows.Next() {
+		if len(list) == limit {
+			return list, true, nil
+		}
+		b, err := scanBait(rows)
+		if err != nil {
+			return nil, false, err
+		}
+		list = append(list, *b)
+	}
+	return list, false, rows.Err()
+}
+
+func scanBait(row interface{ Scan(...any) error }) (*BaitInfo, error) {
 	var b BaitInfo
 	var createdMs int64
 	var lastMs sql.NullInt64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT bait_id, kind, created_at, hit_count, last_hit_at FROM baits WHERE bait_id = ?`, baitID).
-		Scan(&b.BaitID, &b.Kind, &createdMs, &b.HitCount, &lastMs)
+	err := row.Scan(&b.BaitID, &b.Kind, &createdMs, &b.HitCount, &lastMs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

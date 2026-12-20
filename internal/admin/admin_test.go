@@ -302,3 +302,40 @@ func TestAllowListenerDropsBeforeResponse(t *testing.T) {
 		t.Fatalf("expected the connection to be closed without data, got n=%d err=%v", n, err)
 	}
 }
+
+func TestListBaits(t *testing.T) {
+	e := newEnv(t)
+	const path = "/api/v1/baits"
+	if code, _ := e.do(t, "GET", path, "", false); code != 401 {
+		t.Fatal("list must require authentication")
+	}
+	if code, body := e.do(t, "GET", path, "", true); code != 200 || len(body["baits"].([]any)) != 0 {
+		t.Fatal(code, body)
+	}
+	if code, body := e.do(t, "POST", path, batch, true); code != 200 {
+		t.Fatal(code, body)
+	}
+	hit := &model.Hit{BaitID: "b_B", Kind: model.KindAPIKey, Channel: model.ChannelHTTP, ObservedAt: model.Time(e.now), HTTP: &model.HTTPDetail{}}
+	if ok, err := e.store.RecordHit(t.Context(), hit); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	code, body := e.do(t, "GET", path+"?limit=1&offset=1", "", true)
+	if code != 200 || body["has_more"] != true {
+		t.Fatal(code, body)
+	}
+	b := body["baits"].([]any)[0].(map[string]any)
+	if _, ok := b["value"]; ok || b["bait_id"] != "b_B" || b["hit_count"] != float64(1) || b["last_hit_at"] != model.FormatTime(e.now) {
+		t.Fatal(b)
+	}
+	for q, want := range map[string]int{"kind=url_token": 1, "q=b_A": 1, "q=_": 3, "q=b_a": 0, "q=b_A&kind=api_key": 0, "offset=2": 1} {
+		code, body = e.do(t, "GET", path+"?"+q, "", true)
+		if code != 200 || len(body["baits"].([]any)) != want || body["has_more"] != false {
+			t.Errorf("%s: %v", q, body)
+		}
+	}
+	for _, q := range []string{"limit=0", "limit=1001", "offset=-1", "kind=bad", "q=!"} {
+		if code, _ := e.do(t, "GET", path+"?"+q, "", true); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+}

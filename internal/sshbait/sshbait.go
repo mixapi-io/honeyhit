@@ -44,6 +44,9 @@ type Server struct {
 
 // Serve accepts connections on l until it is closed.
 func (s *Server) Serve(l net.Listener) error {
+	// Closing the listener must also retire already accepted connections.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	sem := make(chan struct{}, maxConns)
 	for {
 		c, err := l.Accept()
@@ -59,6 +62,8 @@ func (s *Server) Serve(l net.Listener) error {
 		case sem <- struct{}{}:
 			go func() {
 				defer func() { <-sem }()
+				stop := context.AfterFunc(ctx, func() { c.Close() })
+				defer stop()
 				s.handle(c)
 			}()
 		default:

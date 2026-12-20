@@ -2,6 +2,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -67,6 +68,7 @@ func NewSurfaces(httpHosts, sshHosts []string, sshPort int) Surfaces {
 }
 
 type Server struct {
+	Manager  *Manager
 	Store    *store.Store
 	Health   *health.Status
 	Token    string
@@ -85,6 +87,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/info", s.info)
 	mux.HandleFunc("POST /api/v1/baits", s.registerBaits)
+	mux.HandleFunc("GET /api/v1/baits", s.listBaits)
+	if s.Manager != nil {
+		mux.HandleFunc("GET /api/v1/settings", s.settings)
+		mux.HandleFunc("PUT /api/v1/settings/services/{name}", s.updateService)
+		mux.HandleFunc("PUT /api/v1/settings/allow", s.updateAllow)
+		mux.HandleFunc("PUT /api/v1/settings/token", s.updateToken)
+	}
 	mux.HandleFunc("GET /api/v1/baits/{bait_id}", s.getBait)
 	mux.HandleFunc("GET /api/v1/hits", s.listHits)
 	mux.HandleFunc("GET /api/v1/healthz", s.healthz)
@@ -93,7 +102,22 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/healthz" && !authorized(r, tokenSum) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		sum := tokenSum
+		if s.Manager != nil {
+			a := s.Manager.access.Load()
+			// Recheck keep-alive connections after the allowlist changes.
+			if !allowedRemote(r.RemoteAddr, a.prefixes) {
+				writeError(w, http.StatusForbidden, "forbidden", "source address denied")
+				return
+			}
+			sum = a.token
+		}
+		if serveUI(w, r) {
+			return
+		}
+		if r.URL.Path != "/api/v1/healthz" && !authorized(r, sum) {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing bearer token")
 			return
 		}
@@ -126,12 +150,16 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "counters", err)
 		return
 	}
+	surfaces := s.Surfaces
+	if s.Manager != nil {
+		surfaces = s.Manager.surfaces()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"service":     "honeyhit",
 		"version":     Version,
 		"instance_id": id,
 		"now":         model.FormatTime(now),
-		"surfaces":    s.Surfaces,
+		"surfaces":    surfaces,
 		"counters":    counters,
 	})
 }
@@ -231,18 +259,41 @@ func (s *Server) getBait(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "get bait", err)
 		return
 	}
-	resp := struct {
-		BaitID    string      `json:"bait_id"`
-		Kind      string      `json:"kind"`
-		CreatedAt model.Time  `json:"created_at"`
-		HitCount  int64       `json:"hit_count"`
-		LastHitAt *model.Time `json:"last_hit_at"`
-	}{BaitID: b.BaitID, Kind: b.Kind, CreatedAt: model.Time(b.CreatedAt), HitCount: b.HitCount}
-	if b.LastHitAt != nil {
-		t := model.Time(*b.LastHitAt)
-		resp.LastHitAt = &t
+	writeJSON(w, http.StatusOK, baitSummaryOf(*b))
+}
+
+type baitSummary struct {
+	BaitID    string      `json:"bait_id"`
+	Kind      string      `json:"kind"`
+	CreatedAt model.Time  `json:"created_at"`
+	HitCount  int64       `json:"hit_count"`
+	LastHitAt *model.Time `json:"last_hit_at"`
+}
+
+func baitSummaryOf(b store.BaitInfo) baitSummary {
+	return baitSummary{b.BaitID, b.Kind, model.Time(b.CreatedAt), b.HitCount, (*model.Time)(b.LastHitAt)}
+}
+
+func (s *Server) listBaits(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	search, kind := q.Get("q"), q.Get("kind")
+	limit, errLimit := strconv.Atoi(cmp.Or(q.Get("limit"), "25"))
+	offset, errOffset := strconv.Atoi(cmp.Or(q.Get("offset"), "0"))
+	if errLimit != nil || limit < 1 || limit > maxLimit || errOffset != nil || offset < 0 ||
+		(search != "" && !model.ValidBaitID(search)) || (kind != "" && !model.ValidKind(kind)) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请检查诱饵编号、类型和分页参数")
+		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	rows, more, err := s.Store.ListBaits(r.Context(), search, kind, limit, offset)
+	if err != nil {
+		s.internal(w, "list baits", err)
+		return
+	}
+	out := make([]baitSummary, len(rows))
+	for i, b := range rows {
+		out[i] = baitSummaryOf(b)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"baits": out, "has_more": more})
 }
 
 func (s *Server) listHits(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +360,7 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 // AllowListener closes, before any TLS or HTTP bytes are exchanged, every
 // connection whose source address is outside the allowed prefixes.
 type AllowListener struct {
+	Manager *Manager
 	net.Listener
 	Allow  []netip.Prefix
 	Logger *slog.Logger
@@ -320,7 +372,11 @@ func (l *AllowListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil && l.allowed(ap.Addr().Unmap()) {
+		prefixes := l.Allow
+		if l.Manager != nil {
+			prefixes = l.Manager.access.Load().prefixes
+		}
+		if allowedRemote(c.RemoteAddr().String(), prefixes) {
 			return c, nil
 		}
 		if l.Logger != nil {
@@ -328,13 +384,4 @@ func (l *AllowListener) Accept() (net.Conn, error) {
 		}
 		c.Close()
 	}
-}
-
-func (l *AllowListener) allowed(a netip.Addr) bool {
-	for _, p := range l.Allow {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
 }

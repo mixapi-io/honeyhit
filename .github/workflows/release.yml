@@ -59,14 +59,15 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" go build -trimpath \
               -ldflags "-s -w -X honeyhit/internal/admin.Version=${VERSION}" \
               -o "${STAGE}/honeyhit" ./cmd/honeyhit
-            cp config.example.yml "${STAGE}/"
-            cp docs/api.md docs/config.md docs/mixapi.md deploy/nginx.conf.example "${STAGE}/"
+            cp app.example.yaml "${STAGE}/"
+            cp docs/api.md docs/mixapi.md deploy/nginx.conf.example "${STAGE}/"
+            sed 's|\.\./deploy/nginx.conf.example|nginx.conf.example|g' docs/config.md > "${STAGE}/config.md"
             sed 's|\.\./deploy/nginx.conf.example|nginx.conf.example|g' docs/deployment.md > "${STAGE}/deployment.md"
             tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
             rm -rf "${STAGE}"
           done
-          cp config.example.yml dist/
-          (cd dist && sha256sum *.tar.gz config.example.yml > SHA256SUMS)
+          cp app.example.yaml dist/
+          (cd dist && sha256sum *.tar.gz app.example.yaml > SHA256SUMS)
           ls -l dist
 
       - name: Create GitHub Release
@@ -80,5 +81,5 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/*.tar.gz
-            dist/config.example.yml
+            dist/app.example.yaml
             dist/SHA256SUMS

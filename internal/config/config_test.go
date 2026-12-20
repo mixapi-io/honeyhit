@@ -135,20 +135,25 @@ func TestDisabledBaits(t *testing.T) {
 }
 
 func TestExampleConfig(t *testing.T) {
-	data, err := os.ReadFile("../../config.example.yml")
+	data, err := os.ReadFile("../../app.example.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(t.TempDir())
-	writeConfig(t, string(data))
+	if err := os.WriteFile("app.yaml", data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Admin.Listen != "127.0.0.1:8443" || len(c.AdminAllow) != 1 || c.AdminAllow[0].String() != "127.0.0.1/32" {
-		t.Fatal("example should restrict management to localhost")
+	if c.Admin.Listen != "0.0.0.0:8443" {
+		t.Fatalf("unexpected example listen address: %s", c.Admin.Listen)
 	}
-	if c.Database.Path != "./honeyhit.db" || len(c.Baits.HTTP.AdvertisedHosts) != 1 || c.Baits.HTTP.AdvertisedHosts[0] != "localhost" || len(c.Baits.SSH.AdvertisedHosts) != 0 {
+	if !slices.Equal(c.AdminAllow, []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}) {
+		t.Fatalf("expected all IPv4 and IPv6 sources, got %v", c.AdminAllow)
+	}
+	if c.Database.Path != "./honeyhit.db" || len(c.Baits.HTTP.AdvertisedHosts) != 0 || len(c.Baits.SSH.AdvertisedHosts) != 0 {
 		t.Fatal("unexpected example settings")
 	}
 	if len(c.Admin.Token) != 64 {
@@ -166,7 +171,6 @@ func TestExampleConfig(t *testing.T) {
 		t.Fatalf("reading generated token: %v", err)
 	}
 
-	writeConfig(t, "admin_allow_cidrs: [127.0.0.1]\n")
 	reloaded, err := Load()
 	if err != nil || reloaded.Admin.Token != c.Admin.Token {
 		t.Fatalf("expected to reuse admin.token when admin_token is omitted: %v", err)
@@ -216,7 +220,7 @@ func TestInvalidConfig(t *testing.T) {
 		{"baits: {}\nadmin_allow_cidrs: [127.0.0.1]", "cannot mix"},
 		{"baits: {}\n---\nadmin: {}", "single YAML document"},
 		{"admin_token: short\nadmin_allow_cidrs: [127.0.0.1]", "admin_token"},
-		{"admin_token: " + strings.Repeat("x", 32), "admin_allow_cidrs"},
+		{"admin_allow_cidrs: []", "admin.allow"},
 		{"admin_allow_cidrs: [invalid]", "invalid entry"},
 	} {
 		writeConfig(t, tc.data)
@@ -226,5 +230,58 @@ func TestInvalidConfig(t *testing.T) {
 	}
 	if _, err := os.Stat("admin.token"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("invalid config should not create admin.token: %v", err)
+	}
+}
+
+func TestAppOnlyAcceptsBootstrapSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeConfig(t, "admin: {token: invalid}")
+	for _, input := range []string{
+		"admin: {token: invalid}", "admin: {allow: [invalid]}", "admin: {allow: []}",
+		"baits: {}", "db_path: ./legacy.db", "database: {}\n---\nadmin: {}",
+		"admin: {listen: '127.0.0.1:65536'}",
+	} {
+		if err := os.WriteFile("app.yaml", []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "app.yaml") {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+	if err := os.WriteFile("app.yaml", []byte("admin: {listen: '127.0.0.1:18080'}\ndatabase: {path: ./new.db}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Admin.Listen != "127.0.0.1:18080" || cfg.Database.Path != "./new.db" {
+		t.Fatal("app.yaml should take priority")
+	}
+}
+
+func TestAdminAllowDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		file, data string
+		want       []string
+	}{
+		{"app.yaml", "database: {}", []string{"0.0.0.0/0", "::/0"}},
+		{"app.yaml", "admin: {allow: [192.0.2.1]}", []string{"192.0.2.1"}},
+		{"config.yml", "admin: {}", []string{"0.0.0.0/0", "::/0"}},
+		{"config.yml", "admin_listen: ':8443'", []string{"0.0.0.0/0", "::/0"}},
+	} {
+		t.Run(tc.data, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile(tc.file, []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(cfg.Admin.Allow, tc.want) {
+				t.Fatalf("got %v, want %v", cfg.Admin.Allow, tc.want)
+			}
+		})
 	}
 }

@@ -1,0 +1,24 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "HoneyHit: 准备运行目录",
+            "type": "process",
+            "options": { "cwd": "${workspaceFolder}" },
+            "command": "sh",
+            "args": [
+                "-ec",
+                "mkdir -p bin; if [ ! -e bin/app.yaml ] && [ ! -e bin/config.yml ]; then cp app.example.yaml bin/app.yaml; fi"
+            ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-Command",
+                    "$ErrorActionPreference = 'Stop'; New-Item -ItemType Directory -Force bin | Out-Null; if (!(Test-Path bin/app.yaml) -and !(Test-Path bin/config.yml)) { Copy-Item app.example.yaml bin/app.yaml }"
+                ]
+            },
+            "problemMatcher": []
+        }
+    ]
+}

@@ -6,6 +6,14 @@
 
 HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API Key 和带令牌的链接**。请只用专为测试生成的凭据，切勿发送真实密码。
 
+## Web 管理后台
+
+新安装时将 `app.example.yaml` 复制为 `app.yaml`，启动 HoneyHit，打开 [http://127.0.0.1:8443/](http://127.0.0.1:8443/)，使用运行目录中的 `admin.token` 登录。[旧版升级请先导入原配置](docs/config.md#检查与迁移)。
+
+- **诱饵服务** 配置 HTTP、SSH 监听地址、端口、公布地址和 HTTP 可信代理，在线启动或停止服务。
+- **诱饵列表** 按 `bait_id` 和类型查询登记时间、命中次数和最近命中时间。
+- **访问控制** 维护管理白名单和更换令牌。
+
 ## 如何确认命中对应哪个上游渠道？
 
 **每轮投放只对应一个渠道。在同一个 HoneyHit 数据库中，一个 SSH 诱饵密码只对应一个 `bait_id`。**
@@ -28,7 +36,7 @@ HoneyHit 是一个可自托管的凭据诱饵服务，支持 **SSH 密码、API 
 
 同一轮向同一渠道重试可能沿用原密码和编号。换渠道或开始新一轮投放时，会重新生成。多实例复核时还应核对 `instance_id`。
 
-HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L325)及以下测试。
+HoneyHit 在数据库中对 `(kind, value)` 设置唯一约束，SSH 登录时按 `ssh_password` 和完整密码查询编号。可查看[唯一约束](internal/store/store.go#L49)、[匹配查询](internal/store/store.go#L354)及以下测试。
 
 [登记冲突测试](internal/store/store_test.go#L25) · [SSH 匹配测试](internal/sshbait/sshbait_test.go#L20) · [命中分类规则](docs/mixapi.md#5-仁王盾如何判定)
 

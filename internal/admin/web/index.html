@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HoneyHit 管理后台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 40 44">
+      <path fill="#ffbe30" stroke="#eaa81c" d="M17 2Q20 .3 23 2L36 9.5Q39 11 39 15V29Q39 33 36 34.5L23 42Q20 43.7 17 42L4 34.5Q1 33 1 29V15Q1 11 4 9.5Z"/>
+      <g fill="none" stroke="#21242b" stroke-width="2.4" stroke-linecap="round">
+        <path d="M17 17C8 4 3 24 15 22M23 17C32 4 37 24 25 22" fill="white"/>
+        <rect x="14" y="15" width="12" height="17" rx="6"/>
+        <path d="M15 21H25M15 26H25M20 32V34M18 15L15 10M22 15L25 10"/>
+      </g>
+    </symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></symbol>
+    <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5l-8-3ZM9 12l2 2 4-5"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></symbol>
+    <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H4v16h6m5-13 5 5-5 5m-6-5h11"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="16" cy="8" r="5"/><path d="M12 12 3 21m3-3 2 2m1-5 2 2"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  </svg>
+  <main id="login">
+    <form id="signin" class="panel">
+      <div class="brand"><svg><use href="#mark"/></svg>HoneyHit</div>
+      <h1>登录管理后台</h1>
+      <p>使用服务运行目录中 <code>admin.token</code> 的内容登录。</p>
+      <label>管理令牌
+        <span class="field"><svg><use href="#key"/></svg><input id="secret" type="password" placeholder="输入管理令牌" autocomplete="current-password" required autofocus></span>
+      </label>
+      <p class="error" role="alert"></p>
+      <button class="primary">登录</button>
+    </form>
+  </main>
+  <div id="app" hidden>
+    <header>
+      <div class="wrap bar">
+        <div class="brand"><svg><use href="#mark"/></svg>HoneyHit</div>
+        <nav>
+          <button data-page="services"><svg><use href="#server"/></svg>诱饵服务</button>
+          <button data-page="registry"><svg><use href="#box"/></svg>诱饵列表</button>
+          <button data-page="security"><svg><use href="#shield"/></svg>访问控制</button>
+        </nav>
+        <span id="instance"></span>
+        <button id="logout"><svg><use href="#exit"/></svg>退出</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="row heading">
+        <h1 id="title">诱饵服务</h1>
+        <button id="refresh"><svg><use href="#refresh"/></svg>刷新</button>
+      </div>
+      <p id="problem" class="error" role="alert"></p>
+      <section id="services">
+        <div class="stats panel">
+          <div><svg><use href="#server"/></svg><div>运行中服务<strong id="active"></strong></div></div>
+          <div><svg><use href="#box"/></svg><div>已登记诱饵<strong id="total"></strong></div></div>
+          <div><svg><use href="#target"/></svg><div>累计命中<strong id="hits"></strong></div></div>
+        </div>
+        <div id="cards" class="grid"></div>
+      </section>
+      <section id="registry" hidden>
+        <div class="panel">
+          <form id="filters">
+            <span class="field"><svg><use href="#search"/></svg><input type="search" id="query" placeholder="搜索 bait_id" aria-label="搜索 bait_id" maxlength="64"></span>
+            <select id="kind" aria-label="诱饵类型">
+              <option value="">全部类型</option><option value="api_key">API Key</option><option value="url_token">URL 令牌</option><option value="ssh_password">SSH 密码</option>
+            </select>
+            <button class="primary">查询</button>
+          </form>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>诱饵编号 <code>bait_id</code></th><th>类型</th><th>登记时间</th><th>命中次数</th><th>最近命中</th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <p id="empty" hidden>暂无诱饵记录</p>
+          <div class="row pager"><span id="page"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
+        </div>
+      </section>
+      <section id="security" class="grid" hidden>
+        <form class="panel card" id="access">
+          <h2><svg><use href="#shield"/></svg>来源白名单</h2>
+          <label>允许访问管理端口的 IP 或 CIDR<textarea id="allow" required rows="4" spellcheck="false"></textarea></label>
+          <p>每行一项，需保留当前来源 IP。白名单也适用于健康检查。</p>
+          <p class="error" role="alert"></p>
+          <div class="actions"><button class="primary">保存白名单</button></div>
+        </form>
+        <form class="panel card" id="rotate">
+          <h2><svg><use href="#key"/></svg>更换管理令牌</h2>
+          <label>新令牌<input type="password" id="replacement" autocomplete="new-password" minlength="32" required placeholder="至少 32 个可打印 ASCII 字符，不含空格"></label>
+          <label>确认新令牌<input type="password" id="repeat" autocomplete="new-password" required placeholder="再次输入新令牌"></label>
+          <p>更新后将写入 admin.token，旧令牌立即失效。请同步更新接入的客户端。</p>
+          <p class="error" role="alert"></p>
+          <div class="actions"><button class="primary">更新令牌</button></div>
+        </form>
+      </section>
+      <footer id="version"></footer>
+    </main>
+  </div>
+  <template id="card">
+    <form class="panel card">
+      <div class="row"><h2><svg><use/></svg><span></span></h2><span class="badge"></span></div>
+      <div class="address">
+        <label>监听地址<input name="host" spellcheck="false" placeholder="留空监听所有网卡"></label>
+        <label>端口<input name="port" required type="number" min="1" max="65535"></label>
+      </div>
+      <label>公布地址 <code>advertised_hosts</code><textarea name="hosts" rows="3" spellcheck="false"></textarea></label>
+      <p>每行一个域名或 IP，不含协议、端口和路径。</p>
+      <div class="web">
+        <label>可信代理 <code>real_ip_from</code><textarea name="proxies" rows="2" spellcheck="false" placeholder="每行一个 IP 或 CIDR"></textarea></label>
+        <p>仅采信这些代理转发的来源 IP 和端口。HTTPS 由代理提供。</p>
+      </div>
+      <div class="ssh">
+        <p>多个公布地址共用监听端口，旧客户端使用首个地址。启动前请确认端口未被真实 SSH 服务占用。</p>
+      </div>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button value="save">保存配置</button>
+        <button value="stop" class="danger" formnovalidate><svg><use href="#stop"/></svg>停止</button>
+        <button value="start" class="primary"><svg><use href="#play"/></svg>保存并启动</button>
+      </div>
+    </form>
+  </template>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

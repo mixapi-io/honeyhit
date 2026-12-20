@@ -15,7 +15,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 |---|---|---|---|
 | `baits.ssh.listen` | `:22` | SSH 诱饵 | 无（公网） |
 | `baits.http.listen` | `127.0.0.1:8080`（明文 HTTP，由前置 nginx 终结 HTTPS） | URL 诱饵、API key 诱饵 | 无（公网经 nginx） |
-| `admin.listen` | `127.0.0.1:8443`（明文 HTTP，默认仅本机访问） | 管理接口（第 3 节） | IP 白名单 + Bearer token |
+| `admin.listen` | `127.0.0.1:8443`（明文 HTTP，示例配置监听 `0.0.0.0:8443`） | 管理接口（第 3 节） | IP 白名单 + Bearer token |
 
 真实 SSH 管理口须改到其他端口并仅放行运维 IP，由部署方在系统层处理，不属于 HoneyHit。
 
@@ -63,7 +63,7 @@ HoneyHit 是一套可独立部署的凭据诱饵服务。调用方登记专门�
 ## 3. 管理接口
 
 - 基址：`http://<admin_host>:<admin_port>/api/v1`（明文 HTTP；管理口只应经 Tailscale 等已加密的内网访问，不对公网开放）
-- 鉴权：`Authorization: Bearer <token>`（常量时间比较）；来源 IP 不在 `admin.allow` 内直接断开连接（不返回 HTTP 响应）。
+- 鉴权：`Authorization: Bearer <token>`（常量时间比较）；新库省略 `admin.allow` 时允许所有 IP，设置白名单后对名单外的来源直接断开连接（不返回 HTTP 响应）。
 - 请求/响应均为 `application/json; charset=utf-8`；时间一律 RFC 3339、UTC、毫秒精度（如 `2026-10-01T08:30:12.345Z`）。HoneyHit 所在机器必须开启 NTP，调用方会用这些时间与投放时间比较。
 - 错误统一格式：
 
@@ -221,11 +221,47 @@ v1 不提供删除或停用：诱饵可能在数月后才被使用，应长期�
 
 不需要 token（仍受 IP 白名单约束）。正常返回 200 `{"ok":true}`；SQLite 不可写或任一监听失败返回 503。
 
+### 3.6 `GET /baits` —— 诱饵列表
+
+支持 `q`（区分大小写的 `bait_id` 片段）、`kind`、`limit`（默认 25，范围 1 到 1000）和 `offset`（默认 0，非负整数）。按 `created_at` 降序、`bait_id` 升序返回。每项与单条诱饵查询相同，不返回 `value`。
+
+```json
+{
+  "baits": [
+    {"bait_id":"demo_01","kind":"url_token","created_at":"2026-10-01T08:00:00.000Z","hit_count":0,"last_hit_at":null}
+  ],
+  "has_more": false
+}
+```
+
+### 3.7 后台设置
+
+以下接口均需管理令牌。修改接口使用完整 JSON 对象，最大 64 KiB。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /settings` | 返回 `allow`、`http` 和 `ssh`，服务对象包含配置、实际状态 `running` 和可选的启动错误 `error`。不返回管理令牌 |
+| `PUT /settings/services/http` | 替换 HTTP 配置，返回更新后的服务对象 |
+| `PUT /settings/services/ssh` | 替换 SSH 配置，字段同 HTTP，省略 `real_ip_from` |
+| `PUT /settings/allow` | 请求和响应均形如 `{"allow":["127.0.0.1","::1"]}`，需保留当前连接来源 |
+| `PUT /settings/token` | 请求为 `{"token":"<新管理令牌>"}`，成功返回 `{"ok":true}`，旧令牌立即失效 |
+
+例如，向 `PUT /settings/services/http` 提交以下配置即可启用本机 HTTP 服务。
+
+```json
+{
+  "enabled": true,
+  "listen": "127.0.0.1:8080",
+  "advertised_hosts": ["localhost"],
+  "real_ip_from": ["127.0.0.1/32", "::1/128"]
+}
+```
+
+设 `enabled` 为 `false` 可停止服务。只提交配置字段，不提交 `running` 或 `error`。监听冲突返回 `409 listen_failed` 并保留原配置。`GET /info` 只公布运行中的服务。
+
 ## 4. HoneyHit 配置项
 
-HoneyHit 启动时读取当前工作目录中的 `config.yml`。新格式下 `admin.allow` 默认仅允许本机，`admin.token` 留空时自动生成并复用同目录下的 `admin.token`。管理接口使用明文 HTTP，只允许本机或加密内网访问。
-
-完整字段、默认值和示例见[配置说明](config.md)。
+HoneyHit 从当前工作目录的 `app.yaml` 读取 `admin.listen` 和 `database.path`。在管理地址根路径登录 Web 后台配置服务、访问白名单及管理令牌。详见[配置和旧版本迁移说明](config.md)。
 
 ## 5. MixAPI 仁王盾接入案例
 
